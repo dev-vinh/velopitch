@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
-import type { PitchType, TeamLevel } from '../types/domain';
+import { BlogKind, PitchType, TeamLevel, UserRole } from '../types/domain';
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -71,27 +71,49 @@ export function formatWeekdayVn(dateKey: string): string {
 
 export function formatPitchType(type: PitchType): string {
   switch (type) {
-    case 'S5':
+    case PitchType.S5:
       return 'Sân 5';
-    case 'S7':
+    case PitchType.S7:
       return 'Sân 7';
-    case 'S11':
+    case PitchType.S11:
       return 'Sân 11';
-    case 'FUTSAL':
+    case PitchType.FUTSAL:
       return 'Futsal';
   }
 }
 
 export function formatTeamLevel(level: TeamLevel): string {
   switch (level) {
-    case 'VUI':
+    case TeamLevel.VUI:
       return 'Đá vui';
-    case 'TRUNG_BINH':
+    case TeamLevel.TRUNG_BINH:
       return 'Trung bình';
-    case 'KHA':
+    case TeamLevel.KHA:
       return 'Khá';
-    case 'MANH':
+    case TeamLevel.MANH:
       return 'Mạnh';
+  }
+}
+
+export function formatUserRole(role: UserRole): string {
+  switch (role) {
+    case UserRole.PLAYER:
+      return 'Người chơi';
+    case UserRole.OWNER:
+      return 'Chủ sân';
+    case UserRole.ADMIN:
+      return 'Quản trị viên';
+  }
+}
+
+export function formatBlogKind(kind: BlogKind): string {
+  switch (kind) {
+    case BlogKind.FIELD:
+      return 'Giới thiệu sân';
+    case BlogKind.HOT_MATCHES:
+      return 'Kèo hot cuối tuần';
+    case BlogKind.PLATFORM:
+      return 'Kinh nghiệm';
   }
 }
 

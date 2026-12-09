@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchNotificationsApi } from '../../lib/services';
+import { UserRole } from '../../types/domain';
 
 export function PublicLayout() {
   const { pathname } = useLocation();
@@ -186,9 +187,9 @@ export function PublicLayout() {
                           <User className="w-4 h-4 text-slate-400" /> Hồ sơ tài khoản
                         </Link>
                       </div>
-                      {(user.role === 'OWNER' || user.role === 'ADMIN') && (
+                      {(user.role === UserRole.OWNER || user.role === UserRole.ADMIN) && (
                         <div className="border-t border-slate-100 py-1">
-                          {user.role === 'OWNER' && (
+                          {user.role === UserRole.OWNER && (
                             <Link
                               to="/chu-san"
                               onClick={() => setMenuOpen(false)}
@@ -197,7 +198,7 @@ export function PublicLayout() {
                               <Building2 className="w-4 h-4" /> Kênh Chủ sân
                             </Link>
                           )}
-                          {user.role === 'ADMIN' && (
+                          {user.role === UserRole.ADMIN && (
                             <Link
                               to="/admin/chu-san"
                               onClick={() => setMenuOpen(false)}
@@ -254,12 +255,12 @@ export function PublicLayout() {
             <Link to="/san" className="hover:text-emerald-700">Sân bóng</Link>
             <Link to="/blog" className="hover:text-emerald-700">Blog phủi</Link>
             <Link
-              to={user?.role === 'OWNER' ? '/chu-san' : '/dang-ky'}
+              to={user?.role === UserRole.OWNER ? '/chu-san' : '/dang-ky'}
               className="hover:text-emerald-700 font-medium"
             >
               Dành cho Chủ sân
             </Link>
-            {user?.role === 'ADMIN' && (
+            {user?.role === UserRole.ADMIN && (
               <Link to="/admin/chu-san" className="hover:text-emerald-700 font-medium">
                 Quản trị
               </Link>

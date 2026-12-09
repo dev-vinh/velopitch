@@ -12,7 +12,7 @@ import {
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
-import { API_BASE_URL, extractApiErrorMessage } from '../lib/api';
+import { API_BASE_URL, extractApiErrorMessage, getAccessToken } from '../lib/api';
 import {
   fetchDepositQrApi,
   fetchMatchByCodeApi,
@@ -29,8 +29,9 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { MatchStatusBadge } from '../components/common/StatusBadge';
-import { CountdownTimer } from '../components/common/CountdownTimer';
+import { CountdownTimer, CountdownVariant } from '../components/common/CountdownTimer';
 import { VietQrCode } from '../components/common/VietQrCode';
+import { DepositStatus, MatchStatus } from '../types/domain';
 
 export default function DepositPage() {
   const { code = '' } = useParams();
@@ -54,14 +55,14 @@ export default function DepositPage() {
   } = useQuery({
     queryKey: ['deposit-qr', code],
     queryFn: () => fetchDepositQrApi(code),
-    enabled: Boolean(match && match.status === 'MATCHED' && user),
+    enabled: Boolean(match?.status === MatchStatus.MATCHED && user),
     retry: false,
   });
 
   // Realtime SSE stream for instant opponent deposit / match confirmation updates
   useEffect(() => {
     if (!code || !user) return;
-    const token = localStorage.getItem('accessToken');
+    const token = getAccessToken();
     if (!token) return;
 
     const es = new EventSource(
@@ -98,7 +99,7 @@ export default function DepositPage() {
       queryClient.invalidateQueries({ queryKey: ['match', code] });
       queryClient.invalidateQueries({ queryKey: ['wallet'] });
       queryClient.invalidateQueries({ queryKey: ['my-matches'] });
-      if (updated.status === 'CONFIRMED') {
+      if (updated.status === MatchStatus.CONFIRMED) {
         showToast('Cả hai đội đã cọc đủ! Kèo đã được chốt thành công.');
         navigate(`/keo/${updated.code}`);
       } else {
@@ -144,13 +145,43 @@ export default function DepositPage() {
   const opponentDeposit = isTeamA ? match.depositB : match.depositA;
   const opponentName = isTeamA ? match.teamB?.name ?? 'Đối thủ' : match.teamA?.name ?? 'Đối thủ';
 
-  const myPaid = myDeposit?.status === 'PAID' || match.status === 'CONFIRMED';
-  const opponentPaid = opponentDeposit?.status === 'PAID' || match.status === 'CONFIRMED';
+  const myPaid = myDeposit?.status === DepositStatus.PAID || match.status === MatchStatus.CONFIRMED;
+  const opponentPaid = opponentDeposit?.status === DepositStatus.PAID || match.status === MatchStatus.CONFIRMED;
   const transferNote = qrInfo?.transferNote ?? myDeposit?.transferNote ?? `KEO ${match.code} ${isTeamA ? 'A' : 'B'}`;
 
   const walletBalance = wallet?.balance ?? 0;
   // Business rule Section 7: Hide "Trả bằng ví" button when walletBalance < depositAmount
-  const showWalletPayButton = !myPaid && match.status === 'MATCHED' && canPayWithWallet(walletBalance, match.depositEach);
+  const showWalletPayButton =
+    !myPaid && match.status === MatchStatus.MATCHED && canPayWithWallet(walletBalance, match.depositEach);
+
+  let walletActionContent;
+  if (showWalletPayButton) {
+    walletActionContent = (
+      <button
+        type="button"
+        disabled={payWalletMutation.isPending}
+        onClick={() => payWalletMutation.mutate()}
+        className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-2.5 text-sm font-bold transition-colors"
+      >
+        {payWalletMutation.isPending
+          ? 'Đang trừ ví...'
+          : `Trả ${formatVnd(match.depositEach)} bằng ví`}
+      </button>
+    );
+  } else if (myPaid) {
+    walletActionContent = (
+      <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg p-2.5">
+        <ShieldCheck className="w-4 h-4 shrink-0" />
+        <span>Đội của bạn đã hoàn tất tiền cọc cho trận đấu này.</span>
+      </div>
+    );
+  } else {
+    walletActionContent = (
+      <p className="text-xs text-slate-500">
+        Số dư ví hiện tại ({formatVnd(walletBalance)}) nhỏ hơn số tiền cọc ({formatVnd(match.depositEach)}). Vui lòng quét mã VietQR ở trên.
+      </p>
+    );
+  }
 
   async function handleCopyNote() {
     try {
@@ -160,6 +191,8 @@ export default function DepositPage() {
       showToast('Không thể tự động sao chép, vui lòng bôi đen và copy thủ công.', 'warning');
     }
   }
+
+  const qrPayload = loadingQr ? null : qrInfo?.qrPayload;
 
   return (
     <div className="max-w-md mx-auto space-y-4">
@@ -186,7 +219,7 @@ export default function DepositPage() {
       </header>
 
       {/* Top 15-Minute Countdown Warning Banner (Amber) */}
-      {match.status === 'MATCHED' && match.payDeadlineAt && (
+      {match.status === MatchStatus.MATCHED && match.payDeadlineAt && (
         <section className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start gap-3">
           <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
@@ -196,7 +229,7 @@ export default function DepositPage() {
                 serverTime={qrInfo?.serverTime ?? match.serverTime}
                 prefix="Còn lại"
                 suffix="để hoàn tất cọc"
-                variant="warning"
+                variant={CountdownVariant.WARNING}
                 showIcon={false}
                 className="!bg-transparent !border-0 !p-0 !text-base !text-amber-900"
               />
@@ -208,7 +241,7 @@ export default function DepositPage() {
         </section>
       )}
 
-      {match.status === 'CONFIRMED' && (
+      {match.status === MatchStatus.CONFIRMED && (
         <section className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-blue-900">
             <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0" />
@@ -268,7 +301,7 @@ export default function DepositPage() {
         </div>
 
         {/* Real Dynamic PayOS VietQR Code */}
-        {!myPaid && match.status === 'MATCHED' && (
+        {!myPaid && match.status === MatchStatus.MATCHED && (
           <div className="flex flex-col items-center gap-2.5 py-1">
             {qrError ? (
               <div className="w-full rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-800 flex items-start gap-2">
@@ -278,7 +311,7 @@ export default function DepositPage() {
             ) : (
               <>
                 <VietQrCode
-                  payload={loadingQr ? null : qrInfo?.qrPayload}
+                  payload={qrPayload}
                   codeLabel={qrInfo?.gatewayOrderCode ?? match.code}
                 />
                 <p className="text-xs text-slate-500">Mở ứng dụng ngân hàng bất kỳ để quét mã VietQR</p>
@@ -344,27 +377,7 @@ export default function DepositPage() {
           <span className="font-bold text-slate-900 tabular-nums">{formatVnd(walletBalance)}</span>
         </div>
 
-        {showWalletPayButton ? (
-          <button
-            type="button"
-            disabled={payWalletMutation.isPending}
-            onClick={() => payWalletMutation.mutate()}
-            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-2.5 text-sm font-bold transition-colors"
-          >
-            {payWalletMutation.isPending
-              ? 'Đang trừ ví...'
-              : `Trả ${formatVnd(match.depositEach)} bằng ví`}
-          </button>
-        ) : myPaid ? (
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg p-2.5">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>Đội của bạn đã hoàn tất tiền cọc cho trận đấu này.</span>
-          </div>
-        ) : (
-          <p className="text-xs text-slate-500">
-            Số dư ví hiện tại ({formatVnd(walletBalance)}) nhỏ hơn số tiền cọc ({formatVnd(match.depositEach)}). Vui lòng quét mã VietQR ở trên.
-          </p>
-        )}
+        {walletActionContent}
       </section>
 
       {/* Footer Hint */}

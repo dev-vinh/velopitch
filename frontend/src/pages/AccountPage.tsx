@@ -5,8 +5,10 @@ import { AlertTriangle, Ban, LogOut, ShieldCheck, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { extractApiErrorMessage } from '../lib/api';
+import { formatUserRole } from '../lib/format';
 import { updateProfileApi } from '../lib/services';
 import { PlayerSubNav } from '../components/common/PlayerSubNav';
+import { UserStatus } from '../types/domain';
 
 export default function AccountPage() {
   const navigate = useNavigate();
@@ -65,7 +67,7 @@ export default function AccountPage() {
       </div>
 
       {/* Amber Discipline Warning Banner when consecutiveCancels === 2 (per convention.md Section 5) */}
-      {user.consecutiveCancels === 2 && user.status !== 'LOCKED' && (
+      {user.consecutiveCancels === 2 && user.status !== UserStatus.LOCKED && (
         <section className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1 text-sm text-amber-950">
@@ -80,7 +82,7 @@ export default function AccountPage() {
       )}
 
       {/* Red Locked Account Banner */}
-      {user.status === 'LOCKED' && (
+      {user.status === UserStatus.LOCKED && (
         <section className="bg-red-50 border border-red-300 rounded-xl p-4 flex items-start gap-3">
           <Ban className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
           <div className="space-y-1 text-sm text-red-950">
@@ -106,7 +108,7 @@ export default function AccountPage() {
           </div>
           <div className="flex flex-col items-end gap-1">
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold">
-              {user.role === 'PLAYER' ? 'Người chơi' : user.role === 'OWNER' ? 'Chủ sân' : 'Quản trị viên'}
+              {formatUserRole(user.role)}
             </span>
             <span className="text-[11px] text-slate-500 tabular-nums">
               Số lần hủy liên tiếp: <strong>{user.consecutiveCancels}/3</strong>

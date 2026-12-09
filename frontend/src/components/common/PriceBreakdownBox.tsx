@@ -16,7 +16,7 @@ export function PriceBreakdownBox({
   depositPercent = 15,
   teamALabel = 'Đội A (Tạo kèo)',
   teamBLabel = 'Đội B (Nhận kèo)',
-}: PriceBreakdownBoxProps) {
+}: Readonly<PriceBreakdownBoxProps>) {
   const b = calculatePriceBreakdown(totalPrice, splitA, splitB, depositPercent);
 
   return (

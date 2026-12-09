@@ -1,8 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { getAccessToken, refreshSession, setAccessToken } from '../lib/api';
 import { fetchMeApi, loginApi, logoutApi, registerApi } from '../lib/services';
-import type { UserSummary } from '../types/domain';
-
-const USER_STORAGE_KEY = 'vp_user';
+import type { UserRole, UserSummary } from '../types/domain';
 
 interface AuthContextValue {
   user: UserSummary | null;
@@ -13,7 +12,7 @@ interface AuthContextValue {
     password: string;
     fullName: string;
     phone?: string;
-    role: 'PLAYER' | 'OWNER';
+    role: UserRole.PLAYER | UserRole.OWNER;
     businessName?: string;
     address?: string;
   }) => Promise<UserSummary>;
@@ -24,51 +23,39 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserSummary | null>(() => {
-    try {
-      // Remove any legacy demo keys from prior dev sessions
-      localStorage.removeItem('demoUser');
-      const token = localStorage.getItem('accessToken');
-      if (token?.startsWith('demo-')) {
-        localStorage.removeItem('accessToken');
-        localStorage.removeItem(USER_STORAGE_KEY);
-        return null;
-      }
-      const saved = localStorage.getItem(USER_STORAGE_KEY);
-      if (saved && token) return JSON.parse(saved) as UserSummary;
-    } catch {
-      // ignore storage errors
-    }
-    return null;
-  });
+export function AuthProvider({ children }: Readonly<{ children: React.ReactNode }>) {
+  // User profile and access token stay strictly in memory (no browser storage writes).
+  // Page reloads restore the session via the httpOnly vp_refresh_token cookie.
+  const [user, setUser] = useState<UserSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const refreshUser = useCallback(async () => {
-    const token = localStorage.getItem('accessToken');
-    if (!token) {
-      setUser(null);
-      return;
+    if (getAccessToken()) {
+      try {
+        const me = await fetchMeApi();
+        setUser(me);
+        return;
+      } catch {
+        setAccessToken(null);
+      }
     }
-    try {
-      const me = await fetchMeApi();
-      setUser(me);
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(me));
-    } catch {
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem(USER_STORAGE_KEY);
-      setUser(null);
-    }
+    const refreshed = await refreshSession();
+    setUser(refreshed?.user ?? null);
   }, []);
 
   useEffect(() => {
-    refreshUser().finally(() => setIsLoading(false));
+    let active = true;
+    refreshUser().finally(() => {
+      if (active) setIsLoading(false);
+    });
+    return () => {
+      active = false;
+    };
   }, [refreshUser]);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await loginApi(email, password);
-    localStorage.setItem('accessToken', res.accessToken);
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+    setAccessToken(res.accessToken);
     setUser(res.user);
     return res.user;
   }, []);
@@ -79,13 +66,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       password: string;
       fullName: string;
       phone?: string;
-      role: 'PLAYER' | 'OWNER';
+      role: UserRole.PLAYER | UserRole.OWNER;
       businessName?: string;
       address?: string;
     }) => {
       const res = await registerApi(payload);
-      localStorage.setItem('accessToken', res.accessToken);
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
+      setAccessToken(res.accessToken);
       setUser(res.user);
       return res.user;
     },
@@ -94,27 +80,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(() => {
     void logoutApi();
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem(USER_STORAGE_KEY);
+    setAccessToken(null);
     setUser(null);
   }, []);
 
   const updateLocalUser = useCallback((patch: Partial<UserSummary>) => {
-    setUser((prev) => {
-      if (!prev) return prev;
-      const updated = { ...prev, ...patch };
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(updated));
-      return updated;
-    });
+    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
   }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{ user, isLoading, login, register, logout, updateLocalUser, refreshUser }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const contextValue = useMemo<AuthContextValue>(
+    () => ({ user, isLoading, login, register, logout, updateLocalUser, refreshUser }),
+    [user, isLoading, login, register, logout, updateLocalUser, refreshUser],
   );
+
+  return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

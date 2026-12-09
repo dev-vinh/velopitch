@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -17,6 +17,30 @@ import {
 import { extractApiErrorMessage } from '../../lib/api';
 import { formatDateTimeVn } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
+import { SheetConnectionStatus } from '../../types/domain';
+
+function renderConnectionStatusBadge(status: SheetConnectionStatus): ReactNode {
+  if (status === SheetConnectionStatus.ACTIVE) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+        <CheckCircle2 className="w-3.5 h-3.5" /> Đã kết nối
+      </span>
+    );
+  }
+  if (status === SheetConnectionStatus.ERROR || status === SheetConnectionStatus.REVOKED) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
+        <AlertCircle className="w-3.5 h-3.5" />
+        {status === SheetConnectionStatus.REVOKED ? 'Hết hạn OAuth' : 'Lỗi đồng bộ'}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-bold">
+      Chưa kết nối
+    </span>
+  );
+}
 
 const CSV_TEMPLATE_10_COLS = [
   'Ngay,GioBatDau,GioKetThuc,TenSanCon,LoaiSan,GiaSan,TrangThai,MaKeoVeloPitch,TenDoiA,GhiChu',
@@ -143,19 +167,7 @@ export default function OwnerSheetSyncPage() {
           <div>
             <div className="flex items-center gap-2">
               <p className="font-bold text-base text-slate-900">Tài khoản Google OAuth</p>
-              {conn.status === 'ACTIVE' ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Đã kết nối
-                </span>
-              ) : conn.status === 'ERROR' || conn.status === 'REVOKED' ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
-                  <AlertCircle className="w-3.5 h-3.5" /> {conn.status === 'REVOKED' ? 'Hết hạn OAuth' : 'Lỗi đồng bộ'}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-bold">
-                  Chưa kết nối
-                </span>
-              )}
+              {renderConnectionStatusBadge(conn.status)}
             </div>
             <p className="text-xs text-slate-600 mt-0.5">
               Email: <strong>{conn.googleEmail || 'Chưa liên kết'}</strong> · Lần đồng bộ cuối:{' '}
@@ -176,7 +188,9 @@ export default function OwnerSheetSyncPage() {
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700"
         >
           <Link2 className="w-4 h-4" />{' '}
-          {conn.status === 'ACTIVE' ? 'Kết nối lại Google OAuth' : 'Kết nối Google OAuth'}
+          {conn.status === SheetConnectionStatus.ACTIVE
+            ? 'Kết nối lại Google OAuth'
+            : 'Kết nối Google OAuth'}
         </button>
       </section>
 

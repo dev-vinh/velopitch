@@ -17,6 +17,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchOwnerPointsApi } from '../../lib/services';
+import { ApprovalStatus, UserRole } from '../../types/domain';
+
+function getOwnerApprovalLabel(status?: ApprovalStatus): string {
+  if (status === ApprovalStatus.PENDING) return 'Chờ Admin duyệt';
+  if (status === ApprovalStatus.REJECTED) return 'Hồ sơ bị từ chối';
+  return 'Đã duyệt hoạt động';
+}
 
 const OWNER_NAV = [
   { to: '/chu-san', label: 'Tổng quan', icon: LayoutDashboard, exact: true },
@@ -35,12 +42,12 @@ export function OwnerLayout() {
   const { user, isLoading, logout } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const isOwner = user?.role === 'OWNER';
+  const isOwner = user?.role === UserRole.OWNER;
 
   const { data: points } = useQuery({
     queryKey: ['owner-points'],
     queryFn: fetchOwnerPointsApi,
-    enabled: isOwner && user?.ownerApprovalStatus !== 'PENDING',
+    enabled: isOwner && user?.ownerApprovalStatus !== ApprovalStatus.PENDING,
   });
 
   if (isLoading) {
@@ -119,11 +126,7 @@ export function OwnerLayout() {
               {ownerDisplayName}
             </p>
             <p className="text-[11px] text-slate-500 truncate">
-              {user.ownerApprovalStatus === 'PENDING'
-                ? 'Chờ Admin duyệt'
-                : user.ownerApprovalStatus === 'REJECTED'
-                  ? 'Hồ sơ bị từ chối'
-                  : 'Đã duyệt hoạt động'}
+              {getOwnerApprovalLabel(user.ownerApprovalStatus)}
             </p>
           </div>
         </div>

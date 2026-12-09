@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertOctagon, CheckCircle2, Clock } from 'lucide-react';
 import {
@@ -16,19 +16,36 @@ import {
 } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { MatchStatusBadge } from '../../components/common/StatusBadge';
-import { CountdownTimer } from '../../components/common/CountdownTimer';
+import { CountdownTimer, CountdownVariant } from '../../components/common/CountdownTimer';
 import { Modal } from '../../components/common/Modal';
-import type { Match, OwnerReportSide } from '../../types/domain';
+import { MatchStatus, OwnerReportSide, type Match } from '../../types/domain';
 
-type OwnerMatchTab = 'UPCOMING' | 'JUST_ENDED' | 'COMPLETED' | 'CANCELLED_OR_NOSHOW';
+enum OwnerMatchTab {
+  UPCOMING = 'UPCOMING',
+  JUST_ENDED = 'JUST_ENDED',
+  COMPLETED = 'COMPLETED',
+  CANCELLED_OR_NOSHOW = 'CANCELLED_OR_NOSHOW',
+}
+
+const OWNER_REPORT_LABELS: Record<OwnerReportSide, string> = {
+  [OwnerReportSide.A]: 'Đội A',
+  [OwnerReportSide.B]: 'Đội B',
+  [OwnerReportSide.BOTH]: 'Cả hai đội',
+};
+
+function getTabBadgeClass(isSelected: boolean, key: OwnerMatchTab, count: number): string {
+  if (isSelected) return 'bg-emerald-700 text-white';
+  if (key === OwnerMatchTab.JUST_ENDED && count > 0) return 'bg-red-100 text-red-700';
+  return 'bg-slate-100 text-slate-600';
+}
 
 export default function OwnerMatchesPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [tab, setTab] = useState<OwnerMatchTab>('JUST_ENDED');
+  const [tab, setTab] = useState<OwnerMatchTab>(OwnerMatchTab.JUST_ENDED);
   const [reportTarget, setReportTarget] = useState<Match | null>(null);
-  const [absentSide, setAbsentSide] = useState<OwnerReportSide>('A');
+  const [absentSide, setAbsentSide] = useState<OwnerReportSide>(OwnerReportSide.A);
 
   const { data: matches = [], isLoading } = useQuery({
     queryKey: ['owner-matches'],
@@ -57,22 +74,144 @@ export default function OwnerMatchesPage() {
   });
 
   const nowMs = Date.now();
-  const buckets = {
-    UPCOMING: matches.filter(
+  const buckets: Record<OwnerMatchTab, Match[]> = {
+    [OwnerMatchTab.UPCOMING]: matches.filter(
       (m) =>
-        (m.status === 'OPEN' || m.status === 'MATCHED' || m.status === 'CONFIRMED') &&
+        (m.status === MatchStatus.OPEN ||
+          m.status === MatchStatus.MATCHED ||
+          m.status === MatchStatus.CONFIRMED) &&
         new Date(m.endAt).getTime() > nowMs,
     ),
-    JUST_ENDED: matches.filter(
-      (m) => m.status === 'CONFIRMED' && getNoShowWindowState(m.endAt, nowMs).active,
+    [OwnerMatchTab.JUST_ENDED]: matches.filter(
+      (m) => m.status === MatchStatus.CONFIRMED && getNoShowWindowState(m.endAt, nowMs).active,
     ),
-    COMPLETED: matches.filter((m) => m.status === 'COMPLETED'),
-    CANCELLED_OR_NOSHOW: matches.filter((m) =>
-      ['CANCELLED', 'NO_SHOW', 'EXPIRED'].includes(m.status),
+    [OwnerMatchTab.COMPLETED]: matches.filter((m) => m.status === MatchStatus.COMPLETED),
+    [OwnerMatchTab.CANCELLED_OR_NOSHOW]: matches.filter((m) =>
+      [MatchStatus.CANCELLED, MatchStatus.NO_SHOW, MatchStatus.EXPIRED].includes(m.status),
     ),
   };
 
   const currentList = buckets[tab];
+
+  let matchesContent: ReactNode;
+  if (isLoading) {
+    matchesContent = <div className="h-44 rounded-xl bg-white border border-slate-200 animate-pulse" />;
+  } else if (currentList.length === 0) {
+    matchesContent = (
+      <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+        Không có trận đấu nào trong mục này.
+      </div>
+    );
+  } else {
+    matchesContent = (
+      <div className="space-y-4">
+        {currentList.map((match) => {
+          const noShowWindow = getNoShowWindowState(match.endAt);
+          // Business rule Section 7: Báo đội vắng ONLY enabled inside exact 20-min window after endAt
+          const canReportNoShow = match.status === MatchStatus.CONFIRMED && noShowWindow.active;
+
+          return (
+            <article
+              key={match.id}
+              className={`bg-white rounded-xl border p-5 shadow-sm space-y-4 ${
+                canReportNoShow ? 'border-2 border-red-500' : 'border-slate-200'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {canReportNoShow ? (
+                    <CountdownTimer
+                      targetAt={noShowWindow.deadlineIso}
+                      serverTime={match.serverTime}
+                      prefix="Còn"
+                      suffix="để báo vắng"
+                      variant={CountdownVariant.DANGER}
+                    />
+                  ) : (
+                    <MatchStatusBadge status={match.status} />
+                  )}
+                  {match.ownerReport && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
+                      Đã báo vắng: {OWNER_REPORT_LABELS[match.ownerReport]}
+                    </span>
+                  )}
+                </div>
+                <span className="font-mono text-xs font-bold text-slate-500">
+                  Mã {match.code}
+                </span>
+              </div>
+
+              <div>
+                <h2 className="font-bold text-base sm:text-lg text-slate-900">
+                  {match.pitchName} ({formatPitchType(match.pitchType)}) ·{' '}
+                  <span className="tabular-nums">
+                    {formatTimeRangeVn(match.startAt, match.endAt)} · {formatDateVn(match.startAt)}
+                  </span>
+                </h2>
+                <p className="text-sm text-slate-700 mt-1">
+                  <strong>{match.teamA?.name ?? 'Chờ đội A'}</strong> (Đội A) vs{' '}
+                  <strong>{match.teamB?.name ?? 'Chờ đội B'}</strong> (Đội B)
+                </p>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 grid grid-cols-3 gap-3 text-xs">
+                <div>
+                  <p className="text-slate-500">Tổng giá sân</p>
+                  <p className="font-bold text-slate-900 tabular-nums mt-0.5">
+                    {formatVnd(match.totalPrice)}
+                  </p>
+                </div>
+                <div className="border-l border-slate-200 pl-3">
+                  <p className="text-slate-500">Tổng cọc giữ chỗ</p>
+                  <p className="font-bold text-emerald-700 tabular-nums mt-0.5">
+                    {formatVnd(match.depositEach * 2)}
+                  </p>
+                </div>
+                <div className="border-l border-slate-200 pl-3">
+                  <p className="text-slate-500">Kiểu chia</p>
+                  <p className="font-bold text-slate-900 tabular-nums mt-0.5">
+                    Chia {match.splitA}-{match.splitB}
+                  </p>
+                </div>
+              </div>
+
+              {canReportNoShow && (
+                <footer className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    disabled={completeMutation.isPending}
+                    onClick={() => completeMutation.mutate(match.code)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-4 py-2.5 text-sm font-semibold"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Xác nhận đã đá đủ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportTarget(match);
+                      setAbsentSide(OwnerReportSide.A);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 text-sm font-bold"
+                  >
+                    <AlertOctagon className="w-4 h-4" />
+                    <span>Báo đội vắng mặt</span>
+                  </button>
+                </footer>
+              )}
+
+              {match.status === MatchStatus.CONFIRMED && !canReportNoShow && (
+                <p className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  Nút Báo đội vắng sẽ tự động mở trong 20 phút ngay sau giờ kết thúc trận.
+                </p>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -89,10 +228,22 @@ export default function OwnerMatchesPage() {
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
         {(
           [
-            { key: 'UPCOMING', label: 'Sắp đá', count: buckets.UPCOMING.length },
-            { key: 'JUST_ENDED', label: 'Vừa kết thúc (Cần xác nhận)', count: buckets.JUST_ENDED.length },
-            { key: 'COMPLETED', label: 'Đã hoàn thành', count: buckets.COMPLETED.length },
-            { key: 'CANCELLED_OR_NOSHOW', label: 'Đã hủy / Vắng mặt', count: buckets.CANCELLED_OR_NOSHOW.length },
+            { key: OwnerMatchTab.UPCOMING, label: 'Sắp đá', count: buckets[OwnerMatchTab.UPCOMING].length },
+            {
+              key: OwnerMatchTab.JUST_ENDED,
+              label: 'Vừa kết thúc (Cần xác nhận)',
+              count: buckets[OwnerMatchTab.JUST_ENDED].length,
+            },
+            {
+              key: OwnerMatchTab.COMPLETED,
+              label: 'Đã hoàn thành',
+              count: buckets[OwnerMatchTab.COMPLETED].length,
+            },
+            {
+              key: OwnerMatchTab.CANCELLED_OR_NOSHOW,
+              label: 'Đã hủy / Vắng mặt',
+              count: buckets[OwnerMatchTab.CANCELLED_OR_NOSHOW].length,
+            },
           ] as { key: OwnerMatchTab; label: string; count: number }[]
         ).map((item) => (
           <button
@@ -107,13 +258,11 @@ export default function OwnerMatchesPage() {
           >
             <span>{item.label}</span>
             <span
-              className={`px-1.5 py-0.2 rounded-full text-xs tabular-nums ${
-                tab === item.key
-                  ? 'bg-emerald-700 text-white'
-                  : item.key === 'JUST_ENDED' && item.count > 0
-                    ? 'bg-red-100 text-red-700'
-                    : 'bg-slate-100 text-slate-600'
-              }`}
+              className={`px-1.5 py-0.2 rounded-full text-xs tabular-nums ${getTabBadgeClass(
+                tab === item.key,
+                item.key,
+                item.count,
+              )}`}
             >
               {item.count}
             </span>
@@ -121,125 +270,7 @@ export default function OwnerMatchesPage() {
         ))}
       </div>
 
-      {isLoading ? (
-        <div className="h-44 rounded-xl bg-white border border-slate-200 animate-pulse" />
-      ) : currentList.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-          Không có trận đấu nào trong mục này.
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {currentList.map((match) => {
-            const noShowWindow = getNoShowWindowState(match.endAt);
-            // Business rule Section 7: Báo đội vắng ONLY enabled inside exact 20-min window after endAt
-            const canReportNoShow = match.status === 'CONFIRMED' && noShowWindow.active;
-
-            return (
-              <article
-                key={match.id}
-                className={`bg-white rounded-xl border p-5 shadow-sm space-y-4 ${
-                  canReportNoShow ? 'border-2 border-red-500' : 'border-slate-200'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canReportNoShow ? (
-                      <CountdownTimer
-                        targetAt={noShowWindow.deadlineIso}
-                        serverTime={match.serverTime}
-                        prefix="Còn"
-                        suffix="để báo vắng"
-                        variant="danger"
-                      />
-                    ) : (
-                      <MatchStatusBadge status={match.status} />
-                    )}
-                    {match.ownerReport && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
-                        Đã báo vắng:{' '}
-                        {match.ownerReport === 'A'
-                          ? 'Đội A'
-                          : match.ownerReport === 'B'
-                            ? 'Đội B'
-                            : 'Cả hai đội'}
-                      </span>
-                    )}
-                  </div>
-                  <span className="font-mono text-xs font-bold text-slate-500">
-                    Mã {match.code}
-                  </span>
-                </div>
-
-                <div>
-                  <h2 className="font-bold text-base sm:text-lg text-slate-900">
-                    {match.pitchName} ({formatPitchType(match.pitchType)}) ·{' '}
-                    <span className="tabular-nums">
-                      {formatTimeRangeVn(match.startAt, match.endAt)} · {formatDateVn(match.startAt)}
-                    </span>
-                  </h2>
-                  <p className="text-sm text-slate-700 mt-1">
-                    <strong>{match.teamA?.name ?? 'Chờ đội A'}</strong> (Đội A) vs{' '}
-                    <strong>{match.teamB?.name ?? 'Chờ đội B'}</strong> (Đội B)
-                  </p>
-                </div>
-
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 grid grid-cols-3 gap-3 text-xs">
-                  <div>
-                    <p className="text-slate-500">Tổng giá sân</p>
-                    <p className="font-bold text-slate-900 tabular-nums mt-0.5">
-                      {formatVnd(match.totalPrice)}
-                    </p>
-                  </div>
-                  <div className="border-l border-slate-200 pl-3">
-                    <p className="text-slate-500">Tổng cọc giữ chỗ</p>
-                    <p className="font-bold text-emerald-700 tabular-nums mt-0.5">
-                      {formatVnd(match.depositEach * 2)}
-                    </p>
-                  </div>
-                  <div className="border-l border-slate-200 pl-3">
-                    <p className="text-slate-500">Kiểu chia</p>
-                    <p className="font-bold text-slate-900 tabular-nums mt-0.5">
-                      Chia {match.splitA}-{match.splitB}
-                    </p>
-                  </div>
-                </div>
-
-                {canReportNoShow && (
-                  <footer className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2.5">
-                    <button
-                      type="button"
-                      disabled={completeMutation.isPending}
-                      onClick={() => completeMutation.mutate(match.code)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-4 py-2.5 text-sm font-semibold"
-                    >
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>Xác nhận đã đá đủ</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReportTarget(match);
-                        setAbsentSide('A');
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white px-4 py-2.5 text-sm font-bold"
-                    >
-                      <AlertOctagon className="w-4 h-4" />
-                      <span>Báo đội vắng mặt</span>
-                    </button>
-                  </footer>
-                )}
-
-                {match.status === 'CONFIRMED' && !canReportNoShow && (
-                  <p className="text-xs text-slate-500 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    Nút Báo đội vắng sẽ tự động mở trong 20 phút ngay sau giờ kết thúc trận.
-                  </p>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
+      {matchesContent}
 
       {/* No-Show Confirmation Modal (Prompt 6.5) */}
       <Modal
@@ -254,15 +285,15 @@ export default function OwnerMatchesPage() {
               {(
                 [
                   {
-                    value: 'A' as const,
+                    value: OwnerReportSide.A,
                     label: `Đội A vắng mặt (${reportTarget.teamA?.name ?? 'Đội A'})`,
                   },
                   {
-                    value: 'B' as const,
+                    value: OwnerReportSide.B,
                     label: `Đội B vắng mặt (${reportTarget.teamB?.name ?? 'Đội B'})`,
                   },
                   {
-                    value: 'BOTH' as const,
+                    value: OwnerReportSide.BOTH,
                     label: 'Cả hai đội cùng vắng mặt',
                   },
                 ]
@@ -288,7 +319,7 @@ export default function OwnerMatchesPage() {
             </div>
 
             <div className="bg-red-50 border border-red-200 rounded-lg p-3.5 text-xs text-red-900 leading-relaxed">
-              {absentSide === 'BOTH' ? (
+              {absentSide === OwnerReportSide.BOTH ? (
                 <>
                   Cả hai đội vắng mặt sẽ bị mất tiền cọc (tổng{' '}
                   <strong className="tabular-nums">{formatVnd(reportTarget.depositEach * 2)}</strong>) và ghi nhận 1 lần vi phạm kỷ luật.

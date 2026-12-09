@@ -11,7 +11,7 @@ export function VietQrCode({
   payload,
   codeLabel,
   caption = 'PayOS · VeloPitch Escrow',
-}: VietQrCodeProps) {
+}: Readonly<VietQrCodeProps>) {
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [error, setError] = useState(false);
 
@@ -45,6 +45,8 @@ export function VietQrCode({
     };
   }, [payload]);
 
+  const placeholderText = error ? 'Không thể tạo hình mã QR.' : 'Đang tạo mã VietQR...';
+
   return (
     <div className="w-56 rounded-xl border-2 border-slate-200 bg-white p-3 flex flex-col items-center gap-2 shadow-inner">
       <div className="w-full flex items-center justify-between text-[10px] font-bold">
@@ -59,7 +61,7 @@ export function VietQrCode({
         />
       ) : (
         <div className="w-44 h-44 rounded-md bg-slate-50 border border-slate-200 flex items-center justify-center text-xs text-slate-500 text-center px-3">
-          {error ? 'Không thể tạo hình mã QR.' : 'Đang tạo mã VietQR...'}
+          {placeholderText}
         </div>
       )}
       <span className="text-[11px] font-bold text-emerald-700">{caption}</span>

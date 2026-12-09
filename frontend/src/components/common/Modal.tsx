@@ -17,7 +17,7 @@ export function Modal({
   onClose,
   children,
   maxWidthClass = 'max-w-lg',
-}: ModalProps) {
+}: Readonly<ModalProps>) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {

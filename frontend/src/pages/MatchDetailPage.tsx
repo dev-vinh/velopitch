@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -34,8 +34,9 @@ import {
   PitchTypeBadge,
 } from '../components/common/StatusBadge';
 import { PriceBreakdownBox } from '../components/common/PriceBreakdownBox';
-import { CountdownTimer } from '../components/common/CountdownTimer';
+import { CountdownTimer, CountdownVariant } from '../components/common/CountdownTimer';
 import { Modal } from '../components/common/Modal';
+import { DepositStatus, MatchCreatedByType, MatchStatus } from '../types/domain';
 
 export default function MatchDetailPage() {
   const { code = '' } = useParams();
@@ -67,7 +68,7 @@ export default function MatchDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['match', code] });
       queryClient.invalidateQueries({ queryKey: ['matches'] });
       showToast('Nhận kèo thành công! Vui lòng hoàn tất cọc 15% trong 15 phút.');
-      if (updated.status === 'MATCHED') {
+      if (updated.status === MatchStatus.MATCHED) {
         navigate(`/keo/${updated.code}/coc`);
       }
     },
@@ -110,14 +111,76 @@ export default function MatchDetailPage() {
       match.teamB?.ownerUserId === user?.id ||
       match.createdByUserId === user?.id);
 
-  const isConfirmed = match.status === 'CONFIRMED';
+  const isConfirmed = match.status === MatchStatus.CONFIRMED;
   const showCancelButton =
     isParticipant &&
-    (match.status === 'OPEN' || match.status === 'CONFIRMED') &&
+    (match.status === MatchStatus.OPEN || match.status === MatchStatus.CONFIRMED) &&
     canCancelMatch(match.startAt);
 
   const opponent =
     user && match.teamA?.ownerUserId === user.id ? match.teamB : match.teamA;
+
+  let joinMatchContent: ReactNode;
+  if (!user) {
+    joinMatchContent = (
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-sm text-slate-600">
+          Đăng nhập tài khoản Người chơi để nhận kèo và tiến hành cọc 15%.
+        </p>
+        <Link
+          to="/dang-nhap"
+          className="inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 text-sm font-bold shrink-0"
+        >
+          Đăng nhập để nhận kèo
+        </Link>
+      </div>
+    );
+  } else if (teams.length === 0) {
+    joinMatchContent = (
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-sm text-slate-600">
+          Bạn chưa có đội bóng nào. Tạo đội bóng trước để nhận kèo này.
+        </p>
+        <Link
+          to="/doi-bong"
+          className="inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 text-sm font-bold shrink-0"
+        >
+          Tạo đội bóng ngay
+        </Link>
+      </div>
+    );
+  } else {
+    joinMatchContent = (
+      <>
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+            Chọn đội của bạn để nhận kèo
+          </label>
+          <select
+            value={effectiveTeamId}
+            onChange={(e) => setSelectedTeamId(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-medium"
+          >
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} ({t.district} · {formatTeamLevel(t.level)})
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          disabled={!effectiveTeamId || joinMutation.isPending}
+          onClick={() => joinMutation.mutate()}
+          className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-3 text-sm font-bold transition-colors"
+        >
+          {joinMutation.isPending
+            ? 'Đang ghép kèo...'
+            : `Nhận kèo ngay · Cọc ${formatVnd(match.depositEach)}`}
+        </button>
+      </>
+    );
+  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
@@ -141,15 +204,15 @@ export default function MatchDetailPage() {
           <div className="flex flex-wrap items-center gap-1.5">
             <PitchTypeBadge type={match.pitchType} />
             <MatchStatusBadge status={match.status} />
-            {match.createdByType === 'OWNER' && <OwnerPostedBadge />}
+            {match.createdByType === MatchCreatedByType.OWNER && <OwnerPostedBadge />}
           </div>
-          {match.status === 'MATCHED' && match.payDeadlineAt && (
+          {match.status === MatchStatus.MATCHED && match.payDeadlineAt && (
             <CountdownTimer
               targetAt={match.payDeadlineAt}
               serverTime={match.serverTime}
               prefix="Còn"
               suffix="để cọc"
-              variant="warning"
+              variant={CountdownVariant.WARNING}
             />
           )}
         </div>
@@ -213,12 +276,12 @@ export default function MatchDetailPage() {
             {match.depositA && (
               <span
                 className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                  match.depositA.status === 'PAID'
+                  match.depositA.status === DepositStatus.PAID
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {match.depositA.status === 'PAID' ? 'Đã cọc ✓' : 'Chờ cọc'}
+                {match.depositA.status === DepositStatus.PAID ? 'Đã cọc ✓' : 'Chờ cọc'}
               </span>
             )}
           </div>
@@ -245,12 +308,12 @@ export default function MatchDetailPage() {
             {match.depositB && (
               <span
                 className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                  match.depositB.status === 'PAID'
+                  match.depositB.status === DepositStatus.PAID
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {match.depositB.status === 'PAID' ? 'Đã cọc ✓' : 'Chờ cọc'}
+                {match.depositB.status === DepositStatus.PAID ? 'Đã cọc ✓' : 'Chờ cọc'}
               </span>
             )}
           </div>
@@ -305,68 +368,11 @@ export default function MatchDetailPage() {
 
       {/* Primary Action Area */}
       <section className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
-        {match.status === 'OPEN' && !isParticipant && (
-          <div className="space-y-3">
-            {user ? (
-              teams.length === 0 ? (
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <p className="text-sm text-slate-600">
-                    Bạn chưa có đội bóng nào. Tạo đội bóng trước để nhận kèo này.
-                  </p>
-                  <Link
-                    to="/doi-bong"
-                    className="inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 text-sm font-bold shrink-0"
-                  >
-                    Tạo đội bóng ngay
-                  </Link>
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Chọn đội của bạn để nhận kèo
-                    </label>
-                    <select
-                      value={effectiveTeamId}
-                      onChange={(e) => setSelectedTeamId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-medium"
-                    >
-                      {teams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name} ({t.district} · {formatTeamLevel(t.level)})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!effectiveTeamId || joinMutation.isPending}
-                    onClick={() => joinMutation.mutate()}
-                    className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-3 text-sm font-bold transition-colors"
-                  >
-                    {joinMutation.isPending
-                      ? 'Đang ghép kèo...'
-                      : `Nhận kèo ngay · Cọc ${formatVnd(match.depositEach)}`}
-                  </button>
-                </>
-              )
-            ) : (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-sm text-slate-600">
-                  Đăng nhập tài khoản Người chơi để nhận kèo và tiến hành cọc 15%.
-                </p>
-                <Link
-                  to="/dang-nhap"
-                  className="inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 text-sm font-bold shrink-0"
-                >
-                  Đăng nhập để nhận kèo
-                </Link>
-              </div>
-            )}
-          </div>
+        {match.status === MatchStatus.OPEN && !isParticipant && (
+          <div className="space-y-3">{joinMatchContent}</div>
         )}
 
-        {match.status === 'MATCHED' && (
+        {match.status === MatchStatus.MATCHED && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm text-amber-800 font-semibold">
               <Clock className="w-4 h-4 shrink-0" />
@@ -397,7 +403,7 @@ export default function MatchDetailPage() {
           </div>
         )}
 
-        {isParticipant && match.status === 'CONFIRMED' && !canCancelMatch(match.startAt) && (
+        {isParticipant && match.status === MatchStatus.CONFIRMED && !canCancelMatch(match.startAt) && (
           <p className="text-xs text-slate-500">
             Đã quá hạn hủy miễn phí (&lt; 4 giờ trước giờ bóng lăn). Nút hủy kèo đã khóa theo chính sách.
           </p>

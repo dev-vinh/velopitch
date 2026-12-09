@@ -1,26 +1,179 @@
-export type UserRole = 'PLAYER' | 'OWNER' | 'ADMIN';
-export type UserStatus = 'ACTIVE' | 'PENDING' | 'LOCKED';
-export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
-export type TeamLevel = 'VUI' | 'TRUNG_BINH' | 'KHA' | 'MANH';
-export type PitchType = 'S5' | 'S7' | 'S11' | 'FUTSAL';
-export type SlotStatus = 'OPEN' | 'HELD' | 'CONFIRMED' | 'CLOSED';
-export type SlotSource = 'SHEET' | 'MANUAL';
-export type MatchStatus =
-  | 'OPEN'
-  | 'MATCHED'
-  | 'CONFIRMED'
-  | 'COMPLETED'
-  | 'NO_SHOW'
-  | 'CANCELLED'
-  | 'EXPIRED';
-export type DepositStatus = 'WAITING' | 'PAID' | 'REFUNDED' | 'FORFEITED' | 'APPLIED' | 'EXPIRED';
-export type PaymentMethod = 'QR' | 'WALLET';
-export type OwnerReportSide = 'A' | 'B' | 'BOTH';
-export type WithdrawalStatus = 'REQUESTED' | 'PAID' | 'REJECTED';
-export type PaymentRequestStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'FAILED' | 'SUSPICIOUS';
-export type PointTxType = 'MONTHLY_GRANT' | 'PURCHASE' | 'RESERVE' | 'RELEASE' | 'CHARGE' | 'ADJUST';
-export type BlogKind = 'PLATFORM' | 'FIELD' | 'HOT_MATCHES';
-export type BlogStatus = 'PUBLISHED' | 'UNPUBLISHED';
+export enum UserRole {
+  PLAYER = 'PLAYER',
+  OWNER = 'OWNER',
+  ADMIN = 'ADMIN',
+}
+
+export enum UserStatus {
+  ACTIVE = 'ACTIVE',
+  PENDING = 'PENDING',
+  LOCKED = 'LOCKED',
+}
+
+export enum ApprovalStatus {
+  PENDING = 'PENDING',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+}
+
+export enum TeamLevel {
+  VUI = 'VUI',
+  TRUNG_BINH = 'TRUNG_BINH',
+  KHA = 'KHA',
+  MANH = 'MANH',
+}
+
+export enum PitchType {
+  S5 = 'S5',
+  S7 = 'S7',
+  S11 = 'S11',
+  FUTSAL = 'FUTSAL',
+}
+
+export enum SlotStatus {
+  OPEN = 'OPEN',
+  HELD = 'HELD',
+  CONFIRMED = 'CONFIRMED',
+  CLOSED = 'CLOSED',
+}
+
+export enum SlotSource {
+  SHEET = 'SHEET',
+  MANUAL = 'MANUAL',
+}
+
+export enum MatchStatus {
+  OPEN = 'OPEN',
+  MATCHED = 'MATCHED',
+  CONFIRMED = 'CONFIRMED',
+  COMPLETED = 'COMPLETED',
+  NO_SHOW = 'NO_SHOW',
+  CANCELLED = 'CANCELLED',
+  EXPIRED = 'EXPIRED',
+}
+
+export enum MatchCreatedByType {
+  PLAYER = 'PLAYER',
+  OWNER = 'OWNER',
+}
+
+export enum TeamSide {
+  A = 'A',
+  B = 'B',
+}
+
+export enum DepositStatus {
+  WAITING = 'WAITING',
+  PAID = 'PAID',
+  REFUNDED = 'REFUNDED',
+  FORFEITED = 'FORFEITED',
+  APPLIED = 'APPLIED',
+  EXPIRED = 'EXPIRED',
+}
+
+export enum PaymentMethod {
+  QR = 'QR',
+  WALLET = 'WALLET',
+}
+
+export enum PaymentPurpose {
+  DEPOSIT = 'DEPOSIT',
+  BUY_POINTS = 'BUY_POINTS',
+}
+
+export enum OwnerReportSide {
+  A = 'A',
+  B = 'B',
+  BOTH = 'BOTH',
+}
+
+export enum WithdrawalStatus {
+  REQUESTED = 'REQUESTED',
+  PAID = 'PAID',
+  REJECTED = 'REJECTED',
+}
+
+export enum PaymentRequestStatus {
+  PENDING = 'PENDING',
+  PAID = 'PAID',
+  EXPIRED = 'EXPIRED',
+  FAILED = 'FAILED',
+  SUSPICIOUS = 'SUSPICIOUS',
+}
+
+export enum PointTxType {
+  MONTHLY_GRANT = 'MONTHLY_GRANT',
+  PURCHASE = 'PURCHASE',
+  RESERVE = 'RESERVE',
+  RELEASE = 'RELEASE',
+  CHARGE = 'CHARGE',
+  ADJUST = 'ADJUST',
+}
+
+export enum SheetConnectionStatus {
+  ACTIVE = 'ACTIVE',
+  ERROR = 'ERROR',
+  REVOKED = 'REVOKED',
+  DISCONNECTED = 'DISCONNECTED',
+}
+
+export enum SyncDirection {
+  PULL = 'PULL',
+  PUSH = 'PUSH',
+}
+
+export enum SettlementPeriodType {
+  WEEKLY = 'WEEKLY',
+  MONTHLY = 'MONTHLY',
+}
+
+export enum SettlementStatus {
+  DRAFT = 'DRAFT',
+  PAID = 'PAID',
+}
+
+export enum LedgerAccountType {
+  ASSET = 'ASSET',
+  LIABILITY = 'LIABILITY',
+  REVENUE = 'REVENUE',
+}
+
+export enum BlogKind {
+  PLATFORM = 'PLATFORM',
+  FIELD = 'FIELD',
+  HOT_MATCHES = 'HOT_MATCHES',
+}
+
+export enum BlogStatus {
+  PUBLISHED = 'PUBLISHED',
+  UNPUBLISHED = 'UNPUBLISHED',
+}
+
+export enum TimeSlotFilter {
+  MORNING = 'MORNING',
+  AFTERNOON = 'AFTERNOON',
+  EVENING = 'EVENING',
+}
+
+export enum MatchDatePreset {
+  TODAY = 'TODAY',
+  TOMORROW = 'TOMORROW',
+  WEEKEND = 'WEEKEND',
+}
+
+export enum FilterAll {
+  ALL = 'ALL',
+}
+
+export enum WalletTransactionKind {
+  DEPOSIT_PAY = 'DEPOSIT_PAY',
+  DEPOSIT_REFUND = 'DEPOSIT_REFUND',
+  PENALTY_COMPENSATION = 'PENALTY_COMPENSATION',
+  WITHDRAWAL = 'WITHDRAWAL',
+  WITHDRAWAL_REQUEST = 'WITHDRAWAL_REQUEST',
+  WITHDRAWAL_REFUND = 'WITHDRAWAL_REFUND',
+  SUSPICIOUS_MANUAL_CREDIT = 'SUSPICIOUS_MANUAL_CREDIT',
+}
 
 export interface UserSummary {
   id: string;
@@ -111,7 +264,7 @@ export interface DepositInfo {
   id: string;
   matchId: string;
   teamId: string;
-  teamSide: 'A' | 'B';
+  teamSide: TeamSide;
   teamName: string;
   userId: string;
   amount: number;
@@ -136,7 +289,7 @@ export interface Match {
   startAt: string;
   endAt: string;
   createdByUserId: string;
-  createdByType: 'PLAYER' | 'OWNER';
+  createdByType: MatchCreatedByType;
   teamA?: {
     id: string;
     name: string;
@@ -173,7 +326,7 @@ export interface Match {
 
 export interface WalletTransaction {
   id: string;
-  kind: 'DEPOSIT_PAY' | 'DEPOSIT_REFUND' | 'PENALTY_COMPENSATION' | 'WITHDRAWAL' | 'WITHDRAWAL_REFUND';
+  kind: WalletTransactionKind | string;
   amount: number; // positive = credit, negative = debit
   description: string;
   matchCode?: string | null;
@@ -241,20 +394,20 @@ export interface SheetSyncRowError {
 }
 
 export interface SheetConnection {
-  id: string;
-  fieldId: string;
+  id?: string | null;
+  fieldId?: string | null;
   fieldName: string;
   spreadsheetUrl: string;
   spreadsheetId: string;
   tabName: string;
   availableTabs: string[];
   googleEmail: string;
-  status: 'ACTIVE' | 'ERROR' | 'REVOKED' | 'DISCONNECTED';
+  status: SheetConnectionStatus;
   lastPullAt?: string | null;
   lastError?: string | null;
   logs: {
     id: string;
-    direction: 'PULL' | 'PUSH';
+    direction: SyncDirection;
     rowsOk: number;
     rowsError: number;
     errors: SheetSyncRowError[];
@@ -266,9 +419,9 @@ export interface SettlementRecord {
   id: string;
   periodStart: string;
   periodEnd: string;
-  periodType: 'WEEKLY' | 'MONTHLY';
+  periodType: SettlementPeriodType;
   totalAmount: number;
-  status: 'DRAFT' | 'PAID';
+  status: SettlementStatus;
   paidAt?: string | null;
   note?: string;
   items: {
@@ -324,7 +477,7 @@ export interface SystemSettingsMap {
 
 export interface SuspiciousPayment {
   id: string;
-  purpose: 'DEPOSIT' | 'BUY_POINTS';
+  purpose: PaymentPurpose;
   userName: string;
   userEmail: string;
   matchCode?: string | null;
@@ -347,7 +500,7 @@ export interface LedgerJournal {
   lines: {
     id: string;
     accountCode: string;
-    accountType: 'ASSET' | 'LIABILITY' | 'REVENUE';
+    accountType: LedgerAccountType;
     debit: number;
     credit: number;
   }[];

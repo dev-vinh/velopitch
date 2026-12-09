@@ -6,7 +6,7 @@ import { fetchMatchesApi } from '../lib/services';
 import { HCMC_DISTRICTS, SPLIT_OPTIONS } from '../lib/format';
 import { MatchCard } from '../components/common/MatchCard';
 import { Modal } from '../components/common/Modal';
-import type { PitchType } from '../types/domain';
+import { MatchDatePreset, MatchStatus, PitchType, TimeSlotFilter } from '../types/domain';
 
 export default function MatchesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -15,7 +15,7 @@ export default function MatchesPage() {
   const district = searchParams.get('district') ?? '';
   const pitchType = (searchParams.get('pitchType') ?? '') as PitchType | '';
   const date = searchParams.get('date') ?? '';
-  const timeSlot = (searchParams.get('timeSlot') ?? '') as '' | 'MORNING' | 'AFTERNOON' | 'EVENING';
+  const timeSlot = (searchParams.get('timeSlot') ?? '') as '' | TimeSlotFilter;
   const maxPrice = searchParams.get('maxPrice') ?? '';
   const split = searchParams.get('split') ?? '';
   const [search, setSearch] = useState('');
@@ -37,7 +37,7 @@ export default function MatchesPage() {
   }, [district, pitchType, date, timeSlot, maxPrice, split]);
 
   const { data: matches = [], isLoading } = useQuery({
-    queryKey: ['matches', { district, pitchType, date, timeSlot, maxPrice, split, search, status: 'OPEN' }],
+    queryKey: ['matches', { district, pitchType, date, timeSlot, maxPrice, split, search, status: MatchStatus.OPEN }],
     queryFn: () =>
       fetchMatchesApi({
         district: district || undefined,
@@ -47,7 +47,7 @@ export default function MatchesPage() {
         maxPrice: maxPrice ? Number(maxPrice) : undefined,
         split: split || undefined,
         search: search || undefined,
-        status: 'OPEN',
+        status: MatchStatus.OPEN,
       }),
   });
 
@@ -55,14 +55,66 @@ export default function MatchesPage() {
     { label: 'Quận 7', active: district === 'Quận 7', onClick: () => updateParam('district', district === 'Quận 7' ? '' : 'Quận 7') },
     { label: 'Thủ Đức', active: district === 'Thủ Đức', onClick: () => updateParam('district', district === 'Thủ Đức' ? '' : 'Thủ Đức') },
     { label: 'Phú Nhuận', active: district === 'Phú Nhuận', onClick: () => updateParam('district', district === 'Phú Nhuận' ? '' : 'Phú Nhuận') },
-    { label: 'Sân 5', active: pitchType === 'S5', onClick: () => updateParam('pitchType', pitchType === 'S5' ? '' : 'S5') },
-    { label: 'Sân 7', active: pitchType === 'S7', onClick: () => updateParam('pitchType', pitchType === 'S7' ? '' : 'S7') },
-    { label: 'Futsal', active: pitchType === 'FUTSAL', onClick: () => updateParam('pitchType', pitchType === 'FUTSAL' ? '' : 'FUTSAL') },
-    { label: 'Hôm nay', active: date === 'TODAY', onClick: () => updateParam('date', date === 'TODAY' ? '' : 'TODAY') },
-    { label: 'Ngày mai', active: date === 'TOMORROW', onClick: () => updateParam('date', date === 'TOMORROW' ? '' : 'TOMORROW') },
+    { label: 'Sân 5', active: pitchType === PitchType.S5, onClick: () => updateParam('pitchType', pitchType === PitchType.S5 ? '' : PitchType.S5) },
+    { label: 'Sân 7', active: pitchType === PitchType.S7, onClick: () => updateParam('pitchType', pitchType === PitchType.S7 ? '' : PitchType.S7) },
+    { label: 'Futsal', active: pitchType === PitchType.FUTSAL, onClick: () => updateParam('pitchType', pitchType === PitchType.FUTSAL ? '' : PitchType.FUTSAL) },
+    {
+      label: 'Hôm nay',
+      active: date === MatchDatePreset.TODAY,
+      onClick: () => updateParam('date', date === MatchDatePreset.TODAY ? '' : MatchDatePreset.TODAY),
+    },
+    {
+      label: 'Ngày mai',
+      active: date === MatchDatePreset.TOMORROW,
+      onClick: () =>
+        updateParam('date', date === MatchDatePreset.TOMORROW ? '' : MatchDatePreset.TOMORROW),
+    },
     { label: 'Chia 5-5', active: split === '5-5', onClick: () => updateParam('split', split === '5-5' ? '' : '5-5') },
     { label: 'Chia 6-4', active: split === '6-4', onClick: () => updateParam('split', split === '6-4' ? '' : '6-4') },
   ];
+
+  let matchesContent;
+  if (isLoading) {
+    matchesContent = (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {[1, 2, 3].map((i) => (
+          <div key={i} className="h-52 rounded-xl bg-white border border-slate-200 animate-pulse" />
+        ))}
+      </div>
+    );
+  } else if (matches.length === 0) {
+    matchesContent = (
+      <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
+        <p className="font-bold text-slate-900">Chưa tìm thấy kèo phù hợp bộ lọc này</p>
+        <p className="text-sm text-slate-600">
+          Thử mở rộng khu vực hoặc tự tạo kèo mới theo khung giờ bạn muốn.
+        </p>
+        <div className="flex items-center justify-center gap-3 pt-1">
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Đặt lại bộ lọc
+          </button>
+          <Link
+            to="/keo/tao"
+            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+          >
+            Tạo kèo ngay
+          </Link>
+        </div>
+      </div>
+    );
+  } else {
+    matchesContent = (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {matches.map((match) => (
+          <MatchCard key={match.id} match={match} />
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -156,41 +208,7 @@ export default function MatchesPage() {
       </div>
 
       {/* Match Cards Grid */}
-      {isLoading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-52 rounded-xl bg-white border border-slate-200 animate-pulse" />
-          ))}
-        </div>
-      ) : matches.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
-          <p className="font-bold text-slate-900">Chưa tìm thấy kèo phù hợp bộ lọc này</p>
-          <p className="text-sm text-slate-600">
-            Thử mở rộng khu vực hoặc tự tạo kèo mới theo khung giờ bạn muốn.
-          </p>
-          <div className="flex items-center justify-center gap-3 pt-1">
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Đặt lại bộ lọc
-            </button>
-            <Link
-              to="/keo/tao"
-              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
-            >
-              Tạo kèo ngay
-            </Link>
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {matches.map((match) => (
-            <MatchCard key={match.id} match={match} />
-          ))}
-        </div>
-      )}
+      {matchesContent}
 
       {/* Advanced Filter Modal */}
       <Modal
@@ -224,10 +242,10 @@ export default function MatchesPage() {
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
               >
                 <option value="">Tất cả</option>
-                <option value="S5">Sân 5</option>
-                <option value="S7">Sân 7</option>
-                <option value="S11">Sân 11</option>
-                <option value="FUTSAL">Futsal</option>
+                <option value={PitchType.S5}>Sân 5</option>
+                <option value={PitchType.S7}>Sân 7</option>
+                <option value={PitchType.S11}>Sân 11</option>
+                <option value={PitchType.FUTSAL}>Futsal</option>
               </select>
             </div>
           </div>
@@ -237,7 +255,13 @@ export default function MatchesPage() {
               <label className="block text-xs font-semibold text-slate-700 mb-1">Ngày cụ thể</label>
               <input
                 type="date"
-                value={date !== 'TODAY' && date !== 'TOMORROW' && date !== 'WEEKEND' ? date : ''}
+                value={
+                  date !== MatchDatePreset.TODAY &&
+                  date !== MatchDatePreset.TOMORROW &&
+                  date !== MatchDatePreset.WEEKEND
+                    ? date
+                    : ''
+                }
                 onChange={(e) => updateParam('date', e.target.value)}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm tabular-nums"
               />
@@ -250,9 +274,9 @@ export default function MatchesPage() {
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
               >
                 <option value="">Tất cả khung giờ</option>
-                <option value="MORNING">Sáng (06:00 – 12:00)</option>
-                <option value="AFTERNOON">Chiều (12:00 – 18:00)</option>
-                <option value="EVENING">Tối (18:00 – 22:00)</option>
+                <option value={TimeSlotFilter.MORNING}>Sáng (06:00 – 12:00)</option>
+                <option value={TimeSlotFilter.AFTERNOON}>Chiều (12:00 – 18:00)</option>
+                <option value={TimeSlotFilter.EVENING}>Tối (18:00 – 22:00)</option>
               </select>
             </div>
           </div>

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { extractApiErrorMessage } from '../lib/api';
+import { UserRole } from '../types/domain';
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -21,8 +22,8 @@ export default function LoginPage() {
     try {
       const user = await login(email, password);
       showToast(`Chào mừng trở lại, ${user.fullName}!`);
-      if (user.role === 'OWNER') navigate('/chu-san');
-      else if (user.role === 'ADMIN') navigate('/admin/chu-san');
+      if (user.role === UserRole.OWNER) navigate('/chu-san');
+      else if (user.role === UserRole.ADMIN) navigate('/admin/chu-san');
       else navigate('/keo');
     } catch (err: unknown) {
       setError(extractApiErrorMessage(err, 'Email hoặc mật khẩu chưa chính xác.'));

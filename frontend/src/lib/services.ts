@@ -1,32 +1,41 @@
 import { api } from './api';
-import type {
-  AppNotification,
-  ApprovalStatus,
-  AuditLogEntry,
-  AuthResponse,
-  BlogPost,
-  Field,
-  LedgerJournal,
-  Match,
-  MatchStatus,
-  McpApiKey,
-  OwnerPointsSummary,
-  OwnerProfileApplication,
-  OwnerReportSide,
-  Pitch,
-  PitchType,
-  SettlementRecord,
-  SheetConnection,
-  Slot,
-  SuspiciousPayment,
-  SystemSettingsMap,
-  Team,
-  TeamLevel,
-  UserRole,
-  UserStatus,
-  UserSummary,
-  WalletSummary,
-  WithdrawalRequest,
+import {
+  FilterAll,
+  MatchCreatedByType,
+  PaymentMethod,
+  PaymentRequestStatus,
+  SlotStatus,
+  WithdrawalStatus,
+  type AppNotification,
+  type ApprovalStatus,
+  type AuditLogEntry,
+  type AuthResponse,
+  type BlogKind,
+  type BlogPost,
+  type BlogStatus,
+  type Field,
+  type LedgerJournal,
+  type Match,
+  type MatchStatus,
+  type McpApiKey,
+  type OwnerPointsSummary,
+  type OwnerProfileApplication,
+  type OwnerReportSide,
+  type Pitch,
+  type PitchType,
+  type SettlementRecord,
+  type SheetConnection,
+  type Slot,
+  type SuspiciousPayment,
+  type SystemSettingsMap,
+  type Team,
+  type TeamLevel,
+  type TimeSlotFilter,
+  type UserRole,
+  type UserStatus,
+  type UserSummary,
+  type WalletSummary,
+  type WithdrawalRequest,
 } from '../types/domain';
 
 // ---------------------------------------------------------------------------
@@ -42,7 +51,7 @@ export async function registerApi(payload: {
   password: string;
   fullName: string;
   phone?: string;
-  role: 'PLAYER' | 'OWNER';
+  role: UserRole.PLAYER | UserRole.OWNER;
   businessName?: string;
   address?: string;
 }): Promise<AuthResponse> {
@@ -168,10 +177,10 @@ export interface MatchFilterParams {
   district?: string;
   pitchType?: PitchType | '';
   date?: string; // YYYY-MM-DD | 'TODAY' | 'TOMORROW' | 'WEEKEND'
-  timeSlot?: '' | 'MORNING' | 'AFTERNOON' | 'EVENING';
+  timeSlot?: '' | TimeSlotFilter;
   maxPrice?: number | '';
   split?: string;
-  status?: MatchStatus | 'ALL';
+  status?: MatchStatus | FilterAll;
   search?: string;
 }
 
@@ -184,7 +193,7 @@ export async function fetchMatchesApi(params?: MatchFilterParams): Promise<Match
       timeSlot: params?.timeSlot || undefined,
       maxPrice: params?.maxPrice || undefined,
       split: params?.split || undefined,
-      status: params?.status && params.status !== 'ALL' ? params.status : undefined,
+      status: params?.status && params.status !== FilterAll.ALL ? params.status : undefined,
       search: params?.search || undefined,
     },
   });
@@ -207,9 +216,9 @@ export async function createMatchApi(payload: {
   splitA: number;
   splitB: number;
   note?: string;
-  createdByType?: 'PLAYER' | 'OWNER';
+  createdByType?: MatchCreatedByType;
 }): Promise<Match> {
-  const isOwner = payload.createdByType === 'OWNER';
+  const isOwner = payload.createdByType === MatchCreatedByType.OWNER;
   const endpoint = isOwner ? '/owner/matches' : '/matches';
   const body = isOwner
     ? {
@@ -236,7 +245,7 @@ export async function joinMatchApi(code: string, teamId: string): Promise<Match>
 
 export async function payDepositWithWalletApi(code: string): Promise<Match> {
   const res = await api.post<Match>(`/matches/${encodeURIComponent(code)}/deposits/pay`, {
-    method: 'WALLET',
+    method: PaymentMethod.WALLET,
   });
   return res.data;
 }
@@ -333,7 +342,7 @@ export async function createOwnerSlotApi(payload: {
 
 export async function toggleOwnerSlotStatusApi(
   slotId: string,
-  nextStatus: 'OPEN' | 'CLOSED',
+  nextStatus: SlotStatus.OPEN | SlotStatus.CLOSED,
 ): Promise<Slot> {
   const res = await api.patch<Slot>(`/owner/slots/${slotId}`, { status: nextStatus });
   return res.data;
@@ -446,7 +455,7 @@ export async function fetchSuspiciousPaymentsApi(): Promise<SuspiciousPayment[]>
 
 export async function resolveSuspiciousPaymentApi(
   id: string,
-  resolution: 'PAID' | 'FAILED',
+  resolution: PaymentRequestStatus.PAID | PaymentRequestStatus.FAILED,
 ): Promise<void> {
   await api.post(`/admin/payments/${id}/resolve`, { status: resolution });
 }
@@ -463,10 +472,11 @@ export async function fetchAdminWithdrawalsApi(): Promise<WithdrawalRequest[]> {
 
 export async function handleAdminWithdrawalApi(
   id: string,
-  action: 'PAID' | 'REJECTED',
+  action: WithdrawalStatus.PAID | WithdrawalStatus.REJECTED,
   note: string,
 ): Promise<void> {
-  await api.post(`/admin/withdrawals/${id}/${action === 'PAID' ? 'approve' : 'reject'}`, { note });
+  const segment = action === WithdrawalStatus.PAID ? 'approve' : 'reject';
+  await api.post(`/admin/withdrawals/${id}/${segment}`, { note });
 }
 
 export async function fetchAdminUsersApi(params?: {
@@ -500,17 +510,14 @@ export async function fetchBlogBySlugApi(slug: string): Promise<BlogPost | null>
   return res.data;
 }
 
-export async function toggleBlogStatusApi(
-  id: string,
-  status: 'PUBLISHED' | 'UNPUBLISHED',
-): Promise<void> {
+export async function toggleBlogStatusApi(id: string, status: BlogStatus): Promise<void> {
   await api.patch(`/admin/blog/${id}`, { status });
 }
 
 export async function createBlogPostApi(payload: {
   title: string;
   slug: string;
-  kind: BlogPost['kind'];
+  kind: BlogKind;
   excerpt: string;
   body: string;
 }): Promise<BlogPost> {

@@ -73,6 +73,65 @@ export default function WalletPage() {
     withdrawMutation.mutate();
   }
 
+  let transactionsContent;
+  if (isLoading) {
+    transactionsContent = <div className="h-32 rounded-lg bg-slate-100 animate-pulse" />;
+  } else if (!wallet || wallet.transactions.length === 0) {
+    transactionsContent = (
+      <p className="text-sm text-slate-500 py-6 text-center">Chưa có giao dịch nào.</p>
+    );
+  } else {
+    transactionsContent = (
+      <div className="divide-y divide-slate-100">
+        {wallet.transactions.map((tx) => {
+          const isCredit = tx.amount > 0;
+          return (
+            <div key={tx.id} className="py-3.5 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                    isCredit ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {isCredit ? (
+                    <ArrowDownLeft className="w-4 h-4" />
+                  ) : (
+                    <ArrowUpRight className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 leading-snug">
+                    {tx.description}
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span className="tabular-nums">{formatDateTimeVn(tx.createdAt)}</span>
+                    {tx.matchCode && (
+                      <Link
+                        to={`/keo/${tx.matchCode}`}
+                        className="inline-flex items-center gap-1 font-mono font-bold text-emerald-700 hover:underline"
+                      >
+                        <span>#{tx.matchCode}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <span
+                className={`font-bold text-sm tabular-nums shrink-0 ${
+                  isCredit ? 'text-emerald-700' : 'text-slate-900'
+                }`}
+              >
+                {isCredit ? '+' : ''}
+                {formatVnd(tx.amount)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <PlayerSubNav />
@@ -104,11 +163,11 @@ export default function WalletPage() {
       </section>
 
       {/* Withdrawal Requests */}
-      {wallet && wallet.withdrawals.length > 0 && (
+      {(wallet?.withdrawals.length ?? 0) > 0 && (
         <section className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3">
           <h2 className="font-bold text-base text-slate-900">Yêu cầu rút tiền gần đây</h2>
           <div className="divide-y divide-slate-100">
-            {wallet.withdrawals.map((w) => (
+            {wallet?.withdrawals.map((w) => (
               <div key={w.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
                 <div>
                   <p className="font-semibold text-slate-900">{w.bankInfo}</p>
@@ -135,59 +194,7 @@ export default function WalletPage() {
           </span>
         </div>
 
-        {isLoading ? (
-          <div className="h-32 rounded-lg bg-slate-100 animate-pulse" />
-        ) : !wallet || wallet.transactions.length === 0 ? (
-          <p className="text-sm text-slate-500 py-6 text-center">Chưa có giao dịch nào.</p>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {wallet.transactions.map((tx) => {
-              const isCredit = tx.amount > 0;
-              return (
-                <div key={tx.id} className="py-3.5 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                        isCredit ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      {isCredit ? (
-                        <ArrowDownLeft className="w-4 h-4" />
-                      ) : (
-                        <ArrowUpRight className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 leading-snug">
-                        {tx.description}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                        <span className="tabular-nums">{formatDateTimeVn(tx.createdAt)}</span>
-                        {tx.matchCode && (
-                          <Link
-                            to={`/keo/${tx.matchCode}`}
-                            className="inline-flex items-center gap-1 font-mono font-bold text-emerald-700 hover:underline"
-                          >
-                            <span>#{tx.matchCode}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </Link>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`font-bold text-sm tabular-nums shrink-0 ${
-                      isCredit ? 'text-emerald-700' : 'text-slate-900'
-                    }`}
-                  >
-                    {isCredit ? '+' : ''}
-                    {formatVnd(tx.amount)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {transactionsContent}
       </section>
 
       {/* Withdrawal Request Modal */}

@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Building2, CalendarDays, MapPin, Phone, Plus } from 'lucide-react';
@@ -12,7 +12,7 @@ import { HCMC_DISTRICTS } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { PitchTypeBadge } from '../../components/common/StatusBadge';
 import { Modal } from '../../components/common/Modal';
-import type { Field, PitchType } from '../../types/domain';
+import { PitchType, type Field } from '../../types/domain';
 
 export default function OwnerFieldsPage() {
   const queryClient = useQueryClient();
@@ -27,7 +27,7 @@ export default function OwnerFieldsPage() {
 
   const [pitchModalField, setPitchModalField] = useState<Field | null>(null);
   const [pitchName, setPitchName] = useState('');
-  const [pitchType, setPitchType] = useState<PitchType>('S7');
+  const [pitchType, setPitchType] = useState<PitchType>(PitchType.S7);
 
   const { data: fields = [], isLoading } = useQuery({
     queryKey: ['owner-fields'],
@@ -79,6 +79,99 @@ export default function OwnerFieldsPage() {
     addPitchMutation.mutate();
   }
 
+  let fieldsContent: ReactNode;
+  if (isLoading) {
+    fieldsContent = <div className="h-56 rounded-xl bg-white border border-slate-200 animate-pulse" />;
+  } else if (fields.length === 0) {
+    fieldsContent = (
+      <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
+        <p className="font-bold text-slate-900">Bạn chưa khai báo cụm sân nào</p>
+        <p className="text-sm text-slate-600">Hãy thêm cụm sân và sân con để bắt đầu mở slot trống.</p>
+        <button
+          type="button"
+          onClick={() => setCreateFieldOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-sm font-bold"
+        >
+          <Plus className="w-4 h-4" /> Thêm cụm sân đầu tiên
+        </button>
+      </div>
+    );
+  } else {
+    fieldsContent = (
+      <div className="space-y-4">
+        {fields.map((field) => (
+          <section
+            key={field.id}
+            className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Building2 className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-bold text-lg text-slate-900">{field.name}</h2>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
+                      Đang hoạt động
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                    {field.address} ({field.district})
+                  </p>
+                  {field.phonePublic && (
+                    <p className="text-xs text-slate-600 flex items-center gap-1.5 tabular-nums">
+                      <Phone className="w-3.5 h-3.5 text-slate-400" />
+                      Hotline: {field.phonePublic}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPitchModalField(field)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Thêm sân con
+                </button>
+                <Link
+                  to="/chu-san/lich"
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-bold"
+                >
+                  <CalendarDays className="w-3.5 h-3.5" /> Xem lịch slot
+                </Link>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500 mb-3">
+                Danh sách sân con ({field.pitches.length})
+              </p>
+              {field.pitches.length === 0 ? (
+                <p className="text-xs text-slate-500">Chưa có sân con nào. Hãy bấm &ldquo;Thêm sân con&rdquo;.</p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {field.pitches.map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex items-center justify-between gap-2"
+                    >
+                      <span className="font-bold text-sm text-slate-900">{p.name}</span>
+                      <PitchTypeBadge type={p.pitchType} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -99,93 +192,7 @@ export default function OwnerFieldsPage() {
         </button>
       </header>
 
-      {isLoading ? (
-        <div className="h-56 rounded-xl bg-white border border-slate-200 animate-pulse" />
-      ) : fields.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
-          <p className="font-bold text-slate-900">Bạn chưa khai báo cụm sân nào</p>
-          <p className="text-sm text-slate-600">Hãy thêm cụm sân và sân con để bắt đầu mở slot trống.</p>
-          <button
-            type="button"
-            onClick={() => setCreateFieldOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-sm font-bold"
-          >
-            <Plus className="w-4 h-4" /> Thêm cụm sân đầu tiên
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {fields.map((field) => (
-            <section
-              key={field.id}
-              className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                    <Building2 className="w-6 h-6" />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-bold text-lg text-slate-900">{field.name}</h2>
-                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
-                        Đang hoạt động
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                      {field.address} ({field.district})
-                    </p>
-                    {field.phonePublic && (
-                      <p className="text-xs text-slate-600 flex items-center gap-1.5 tabular-nums">
-                        <Phone className="w-3.5 h-3.5 text-slate-400" />
-                        Hotline: {field.phonePublic}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPitchModalField(field)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Thêm sân con
-                  </button>
-                  <Link
-                    to="/chu-san/lich"
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-bold"
-                  >
-                    <CalendarDays className="w-3.5 h-3.5" /> Xem lịch slot
-                  </Link>
-                </div>
-              </div>
-
-              <div className="border-t border-slate-100 pt-4">
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-500 mb-3">
-                  Danh sách sân con ({field.pitches.length})
-                </p>
-                {field.pitches.length === 0 ? (
-                  <p className="text-xs text-slate-500">Chưa có sân con nào. Hãy bấm "Thêm sân con".</p>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {field.pitches.map((p) => (
-                      <div
-                        key={p.id}
-                        className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex items-center justify-between gap-2"
-                      >
-                        <span className="font-bold text-sm text-slate-900">{p.name}</span>
-                        <PitchTypeBadge type={p.pitchType} />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
+      {fieldsContent}
 
       {/* Create Field Modal */}
       <Modal open={createFieldOpen} onClose={() => setCreateFieldOpen(false)} title="Thêm cụm sân mới">
@@ -291,10 +298,10 @@ export default function OwnerFieldsPage() {
               onChange={(e) => setPitchType(e.target.value as PitchType)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
             >
-              <option value="S5">Sân 5</option>
-              <option value="S7">Sân 7</option>
-              <option value="S11">Sân 11</option>
-              <option value="FUTSAL">Futsal</option>
+              <option value={PitchType.S5}>Sân 5</option>
+              <option value={PitchType.S7}>Sân 7</option>
+              <option value={PitchType.S11}>Sân 11</option>
+              <option value={PitchType.FUTSAL}>Futsal</option>
             </select>
           </div>
           <div className="flex justify-end gap-2 pt-2">

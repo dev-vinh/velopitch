@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
@@ -36,10 +36,23 @@ import { useToast } from '../../contexts/ToastContext';
 import { extractApiErrorMessage } from '../../lib/api';
 import { SlotStatusBadge } from '../../components/common/StatusBadge';
 import { Modal } from '../../components/common/Modal';
-import type { Slot } from '../../types/domain';
+import { MatchCreatedByType, SlotSource, SlotStatus, type Slot } from '../../types/domain';
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
+
+const SLOT_CELL_STYLES: Record<SlotStatus, string> = {
+  [SlotStatus.OPEN]: 'bg-emerald-50 border-emerald-200 hover:border-emerald-500',
+  [SlotStatus.HELD]: 'bg-amber-50 border-amber-200 hover:border-amber-500',
+  [SlotStatus.CONFIRMED]: 'bg-blue-50 border-blue-200 hover:border-blue-500',
+  [SlotStatus.CLOSED]: 'slot-closed-pattern border-slate-300 hover:border-slate-500',
+};
+
+function getSlotCellPlaceholder(status: SlotStatus): string {
+  if (status === SlotStatus.OPEN) return 'Bấm để đăng kèo / đóng';
+  if (status === SlotStatus.CLOSED) return 'Khung giờ đã đóng';
+  return 'Xem chi tiết';
+}
 
 export default function OwnerSchedulePage() {
   const queryClient = useQueryClient();
@@ -101,12 +114,14 @@ export default function OwnerSchedulePage() {
   });
 
   const toggleSlotMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'OPEN' | 'CLOSED' }) =>
+    mutationFn: ({ id, status }: { id: string; status: SlotStatus.OPEN | SlotStatus.CLOSED }) =>
       toggleOwnerSlotStatusApi(id, status),
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['slots'] });
       setActiveSlot(updated);
-      showToast(updated.status === 'CLOSED' ? 'Đã đóng slot thành công.' : 'Đã mở lại slot trống.');
+      showToast(
+        updated.status === SlotStatus.CLOSED ? 'Đã đóng slot thành công.' : 'Đã mở lại slot trống.',
+      );
     },
     onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể cập nhật slot.'), 'error'),
   });
@@ -118,7 +133,7 @@ export default function OwnerSchedulePage() {
         splitA,
         splitB,
         note: matchNote || 'Chủ sân mở kèo từ slot trống',
-        createdByType: 'OWNER',
+        createdByType: MatchCreatedByType.OWNER,
       }),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['slots'] });
@@ -177,6 +192,104 @@ export default function OwnerSchedulePage() {
     }
     createSlotMutation.mutate();
   }
+
+  let scheduleContent: ReactNode;
+  if (isLoading) {
+    scheduleContent = <div className="h-72 animate-pulse bg-slate-50" />;
+  } else if (!activeField || timeRows.length === 0) {
+    scheduleContent = (
+      <div className="p-10 text-center space-y-3">
+        <p className="font-bold text-slate-900">Chưa có slot nào cho ngày này</p>
+        <p className="text-sm text-slate-600">
+          Bấm &ldquo;+ Thêm slot&rdquo; để mở khung giờ thủ công hoặc chọn ngày khác / đồng bộ từ Google Sheet.
+        </p>
+      </div>
+    );
+  } else {
+    scheduleContent = (
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse min-w-[760px]">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
+              <th className="p-3.5 text-left font-bold w-36 border-r border-slate-200">
+                Khung giờ
+              </th>
+              {activeField.pitches.map((pitch) => (
+                <th key={pitch.id} className="p-3.5 text-left font-bold border-r last:border-r-0 border-slate-200">
+                  <span className="text-slate-900 text-sm">{pitch.name}</span>
+                  <span className="ml-1.5 text-xs font-semibold text-slate-500">
+                    – {formatPitchType(pitch.pitchType)}
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200">
+            {timeRows.map((row) => (
+              <tr key={row.label}>
+                <td className="p-3.5 font-bold text-xs text-slate-800 bg-slate-50/70 border-r border-slate-200 tabular-nums whitespace-nowrap">
+                  {row.label}
+                </td>
+                {activeField.pitches.map((pitch) => {
+                  const slot = slots.find(
+                    (s) => s.pitchId === pitch.id && formatTimeRangeVn(s.startAt, s.endAt) === row.label,
+                  );
+                  if (!slot) {
+                    return (
+                      <td
+                        key={pitch.id}
+                        className="p-2 border-r last:border-r-0 border-slate-200 bg-slate-50/30 text-center text-xs text-slate-400"
+                      >
+                        —
+                      </td>
+                    );
+                  }
+
+                  const cellStyle = SLOT_CELL_STYLES[slot.status];
+
+                  return (
+                    <td key={pitch.id} className="p-2 border-r last:border-r-0 border-slate-200 align-top">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSlot(slot);
+                          setPostMatchMode(false);
+                        }}
+                        className={`w-full rounded-lg border p-2.5 text-left transition-all space-y-1.5 ${cellStyle}`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold text-xs text-slate-900 tabular-nums">
+                            {formatVnd(slot.price)}
+                          </span>
+                          <SlotStatusBadge status={slot.status} />
+                        </div>
+                        {slot.matchLabel ? (
+                          <p className="text-[11px] font-semibold text-slate-800 line-clamp-2 leading-snug">
+                            {slot.matchLabel}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-slate-500">
+                            {getSlotCellPlaceholder(slot.status)}
+                          </p>
+                        )}
+                        {slot.source === SlotSource.SHEET && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500">
+                            <FileSpreadsheet className="w-3 h-3" /> Sheet
+                          </span>
+                        )}
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  const postMatchSubmitLabel = postMatchMutation.isPending ? 'Đang đăng...' : 'Xác nhận đăng kèo';
 
   return (
     <div className="space-y-5 relative">
@@ -257,107 +370,7 @@ export default function OwnerSchedulePage() {
 
       {/* Interactive Schedule Grid (Sub-pitches x Time slots) */}
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {isLoading ? (
-          <div className="h-72 animate-pulse bg-slate-50" />
-        ) : !activeField || timeRows.length === 0 ? (
-          <div className="p-10 text-center space-y-3">
-            <p className="font-bold text-slate-900">Chưa có slot nào cho ngày này</p>
-            <p className="text-sm text-slate-600">
-              Bấm "+ Thêm slot" để mở khung giờ thủ công hoặc chọn ngày khác / đồng bộ từ Google Sheet.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse min-w-[760px]">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
-                  <th className="p-3.5 text-left font-bold w-36 border-r border-slate-200">
-                    Khung giờ
-                  </th>
-                  {activeField.pitches.map((pitch) => (
-                    <th key={pitch.id} className="p-3.5 text-left font-bold border-r last:border-r-0 border-slate-200">
-                      <span className="text-slate-900 text-sm">{pitch.name}</span>
-                      <span className="ml-1.5 text-xs font-semibold text-slate-500">
-                        – {formatPitchType(pitch.pitchType)}
-                      </span>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {timeRows.map((row) => (
-                  <tr key={row.label}>
-                    <td className="p-3.5 font-bold text-xs text-slate-800 bg-slate-50/70 border-r border-slate-200 tabular-nums whitespace-nowrap">
-                      {row.label}
-                    </td>
-                    {activeField.pitches.map((pitch) => {
-                      const slot = slots.find(
-                        (s) => s.pitchId === pitch.id && formatTimeRangeVn(s.startAt, s.endAt) === row.label,
-                      );
-                      if (!slot) {
-                        return (
-                          <td
-                            key={pitch.id}
-                            className="p-2 border-r last:border-r-0 border-slate-200 bg-slate-50/30 text-center text-xs text-slate-400"
-                          >
-                            —
-                          </td>
-                        );
-                      }
-
-                      const cellStyle =
-                        slot.status === 'OPEN'
-                          ? 'bg-emerald-50 border-emerald-200 hover:border-emerald-500'
-                          : slot.status === 'HELD'
-                            ? 'bg-amber-50 border-amber-200 hover:border-amber-500'
-                            : slot.status === 'CONFIRMED'
-                              ? 'bg-blue-50 border-blue-200 hover:border-blue-500'
-                              : 'slot-closed-pattern border-slate-300 hover:border-slate-500';
-
-                      return (
-                        <td key={pitch.id} className="p-2 border-r last:border-r-0 border-slate-200 align-top">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveSlot(slot);
-                              setPostMatchMode(false);
-                            }}
-                            className={`w-full rounded-lg border p-2.5 text-left transition-all space-y-1.5 ${cellStyle}`}
-                          >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-bold text-xs text-slate-900 tabular-nums">
-                                {formatVnd(slot.price)}
-                              </span>
-                              <SlotStatusBadge status={slot.status} />
-                            </div>
-                            {slot.matchLabel ? (
-                              <p className="text-[11px] font-semibold text-slate-800 line-clamp-2 leading-snug">
-                                {slot.matchLabel}
-                              </p>
-                            ) : (
-                              <p className="text-[11px] text-slate-500">
-                                {slot.status === 'OPEN'
-                                  ? 'Bấm để đăng kèo / đóng'
-                                  : slot.status === 'CLOSED'
-                                    ? 'Khung giờ đã đóng'
-                                    : 'Xem chi tiết'}
-                              </p>
-                            )}
-                            {slot.source === 'SHEET' && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500">
-                                <FileSpreadsheet className="w-3 h-3" /> Sheet
-                              </span>
-                            )}
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {scheduleContent}
       </section>
 
       {/* Right Slide-Over Drawer when clicking a slot cell (Prompt 6.4) */}
@@ -403,13 +416,15 @@ export default function OwnerSchedulePage() {
                 <div className="flex justify-between">
                   <span className="text-slate-600">Nguồn dữ liệu</span>
                   <span className="font-semibold text-slate-800">
-                    {activeSlot.source === 'SHEET' ? `Google Sheet (${activeSlot.sheetRowRef ?? ''})` : 'Tạo thủ công'}
+                    {activeSlot.source === SlotSource.SHEET
+                      ? `Google Sheet (${activeSlot.sheetRowRef ?? ''})`
+                      : 'Tạo thủ công'}
                   </span>
                 </div>
               </div>
 
               {/* Actions when slot is OPEN */}
-              {activeSlot.status === 'OPEN' && !activeSlot.matchCode && (
+              {activeSlot.status === SlotStatus.OPEN && !activeSlot.matchCode && (
                 <div className="space-y-4">
                   {!allowOwnerPostMatch && (
                     <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 flex items-start gap-2.5 text-xs text-amber-950">
@@ -438,7 +453,9 @@ export default function OwnerSchedulePage() {
                       <button
                         type="button"
                         disabled={toggleSlotMutation.isPending}
-                        onClick={() => toggleSlotMutation.mutate({ id: activeSlot.id, status: 'CLOSED' })}
+                        onClick={() =>
+                          toggleSlotMutation.mutate({ id: activeSlot.id, status: SlotStatus.CLOSED })
+                        }
                         className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 py-2.5 text-sm font-semibold"
                       >
                         <Lock className="w-4 h-4" /> Đóng slot (Khách lẻ đã đặt ngoài)
@@ -495,7 +512,7 @@ export default function OwnerSchedulePage() {
                           onClick={() => postMatchMutation.mutate()}
                           className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
                         >
-                          {postMatchMutation.isPending ? 'Đang đăng...' : 'Xác nhận đăng kèo'}
+                          {postMatchSubmitLabel}
                         </button>
                       </div>
                     </div>
@@ -520,11 +537,11 @@ export default function OwnerSchedulePage() {
               )}
 
               {/* Slot is CLOSED */}
-              {activeSlot.status === 'CLOSED' && (
+              {activeSlot.status === SlotStatus.CLOSED && (
                 <button
                   type="button"
                   disabled={toggleSlotMutation.isPending}
-                  onClick={() => toggleSlotMutation.mutate({ id: activeSlot.id, status: 'OPEN' })}
+                  onClick={() => toggleSlotMutation.mutate({ id: activeSlot.id, status: SlotStatus.OPEN })}
                   className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-sm font-bold"
                 >
                   <Unlock className="w-4 h-4" /> Mở lại slot trống

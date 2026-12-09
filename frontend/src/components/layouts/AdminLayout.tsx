@@ -23,6 +23,7 @@ import {
   fetchAdminWithdrawalsApi,
   fetchSuspiciousPaymentsApi,
 } from '../../lib/services';
+import { ApprovalStatus, PaymentRequestStatus, UserRole, WithdrawalStatus } from '../../types/domain';
 
 export function AdminLayout() {
   const { pathname } = useLocation();
@@ -30,11 +31,11 @@ export function AdminLayout() {
   const { user, isLoading, logout } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const isAdmin = user?.role === 'ADMIN';
+  const isAdmin = user?.role === UserRole.ADMIN;
 
   const { data: pendingOwners = [] } = useQuery({
-    queryKey: ['admin-owners', 'PENDING'],
-    queryFn: () => fetchAdminOwnersApi('PENDING'),
+    queryKey: ['admin-owners', ApprovalStatus.PENDING],
+    queryFn: () => fetchAdminOwnersApi(ApprovalStatus.PENDING),
     enabled: isAdmin,
   });
   const { data: suspicious = [] } = useQuery({
@@ -63,8 +64,8 @@ export function AdminLayout() {
     .join('')
     .toUpperCase();
 
-  const pendingSuspicious = suspicious.filter((s) => s.status === 'SUSPICIOUS').length;
-  const pendingWithdrawals = withdrawals.filter((w) => w.status === 'REQUESTED').length;
+  const pendingSuspicious = suspicious.filter((s) => s.status === PaymentRequestStatus.SUSPICIOUS).length;
+  const pendingWithdrawals = withdrawals.filter((w) => w.status === WithdrawalStatus.REQUESTED).length;
 
   const navItems = [
     { to: '/admin/chu-san', label: 'Duyệt chủ sân', icon: UserCheck, badge: pendingOwners.length },

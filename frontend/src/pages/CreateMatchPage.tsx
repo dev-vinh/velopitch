@@ -35,7 +35,31 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { extractApiErrorMessage } from '../lib/api';
 import { PriceBreakdownBox } from '../components/common/PriceBreakdownBox';
-import type { PitchType } from '../types/domain';
+import { MatchCreatedByType, PitchType, SlotStatus } from '../types/domain';
+
+function resolveInitialStep(initialSlotId: string, initialFieldId: string): number {
+  if (initialSlotId) return 3;
+  if (initialFieldId) return 2;
+  return 1;
+}
+
+function getStepCircleClass(done: boolean, active: boolean): string {
+  if (done) return 'bg-emerald-600 text-white';
+  if (active) return 'bg-emerald-50 text-emerald-700 border-2 border-emerald-600';
+  return 'bg-slate-100 text-slate-500';
+}
+
+function getSlotCardClass(selected: boolean, openAndValid: boolean): string {
+  if (selected) return 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600';
+  if (openAndValid) return 'border-slate-200 bg-white hover:border-emerald-400';
+  return 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed';
+}
+
+function getSlotStatusHint(status: SlotStatus, openAndValid: boolean, price: number): string {
+  if (status !== SlotStatus.OPEN) return 'Slot không khả dụng';
+  if (openAndValid) return `Cọc 15%: ${formatVnd(Math.round(price * 0.15))}`;
+  return 'Không đặt được (còn ≤ 4 giờ)';
+}
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -56,9 +80,9 @@ export default function CreateMatchPage() {
 
   const initialFieldId = searchParams.get('fieldId') ?? '';
   const initialSlotId = searchParams.get('slotId') ?? '';
-  const initialPitchType = (searchParams.get('pitchType') ?? 'S7') as PitchType;
+  const initialPitchType = (searchParams.get('pitchType') ?? PitchType.S7) as PitchType;
 
-  const [step, setStep] = useState<number>(initialSlotId ? 3 : initialFieldId ? 2 : 1);
+  const [step, setStep] = useState<number>(() => resolveInitialStep(initialSlotId, initialFieldId));
   const [pitchType, setPitchType] = useState<PitchType>(initialPitchType);
   const [districtFilter, setDistrictFilter] = useState('');
   const [fieldId, setFieldId] = useState(initialFieldId);
@@ -128,7 +152,7 @@ export default function CreateMatchPage() {
         splitA,
         splitB,
         note: note.trim() || undefined,
-        createdByType: 'PLAYER',
+        createdByType: MatchCreatedByType.PLAYER,
       }),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['matches'] });
@@ -182,13 +206,7 @@ export default function CreateMatchPage() {
           return (
             <li key={s.num} className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-2 text-center sm:text-left">
               <span
-                className={`w-7 h-7 rounded-full text-xs font-bold inline-flex items-center justify-center shrink-0 tabular-nums ${
-                  done
-                    ? 'bg-emerald-600 text-white'
-                    : active
-                      ? 'bg-emerald-50 text-emerald-700 border-2 border-emerald-600'
-                      : 'bg-slate-100 text-slate-500'
-                }`}
+                className={`w-7 h-7 rounded-full text-xs font-bold inline-flex items-center justify-center shrink-0 tabular-nums ${getStepCircleClass(done, active)}`}
               >
                 {done ? <Check className="w-4 h-4" /> : s.num}
               </span>
@@ -210,7 +228,7 @@ export default function CreateMatchPage() {
           <div className="space-y-2">
             <label className="block text-sm font-bold text-slate-900">1. Chọn loại sân</label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {(['S5', 'S7', 'S11', 'FUTSAL'] as PitchType[]).map((pt) => (
+              {[PitchType.S5, PitchType.S7, PitchType.S11, PitchType.FUTSAL].map((pt) => (
                 <button
                   key={pt}
                   type="button"
@@ -350,7 +368,7 @@ export default function CreateMatchPage() {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
               {slotsForSelectedDate.map((slot) => {
-                const openAndValid = slot.status === 'OPEN' && isSlotBookable(slot.startAt);
+                const openAndValid = slot.status === SlotStatus.OPEN && isSlotBookable(slot.startAt);
                 const selected = slot.id === slotId;
                 return (
                   <button
@@ -358,13 +376,7 @@ export default function CreateMatchPage() {
                     type="button"
                     disabled={!openAndValid}
                     onClick={() => setSlotId(slot.id)}
-                    className={`rounded-xl border p-3.5 text-left transition-all ${
-                      selected
-                        ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600'
-                        : openAndValid
-                          ? 'border-slate-200 bg-white hover:border-emerald-400'
-                          : 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
-                    }`}
+                    className={`rounded-xl border p-3.5 text-left transition-all ${getSlotCardClass(selected, openAndValid)}`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-sm text-slate-900">{slot.pitchName}</span>
@@ -377,11 +389,7 @@ export default function CreateMatchPage() {
                       {formatTimeRangeVn(slot.startAt, slot.endAt)}
                     </p>
                     <p className="mt-1 text-[11px] font-medium">
-                      {slot.status !== 'OPEN'
-                        ? 'Slot không khả dụng'
-                        : openAndValid
-                          ? `Cọc 15%: ${formatVnd(Math.round(slot.price * 0.15))}`
-                          : 'Không đặt được (còn ≤ 4 giờ)'}
+                      {getSlotStatusHint(slot.status, openAndValid, slot.price)}
                     </p>
                   </button>
                 );

@@ -11,15 +11,15 @@ import { formatDateTimeVn, formatVnd } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/common/Modal';
 import { VietQrCode } from '../../components/common/VietQrCode';
-import type { PointTxType } from '../../types/domain';
+import { PointTxType } from '../../types/domain';
 
 const TX_TYPE_META: Record<PointTxType, { label: string; className: string }> = {
-  MONTHLY_GRANT: { label: 'Cấp miễn phí tháng', className: 'bg-emerald-100 text-emerald-800' },
-  PURCHASE: { label: 'Mua gói điểm', className: 'bg-blue-100 text-blue-800' },
-  RESERVE: { label: 'Tạm giữ đăng kèo', className: 'bg-amber-100 text-amber-800' },
-  RELEASE: { label: 'Hoàn điểm tạm giữ', className: 'bg-emerald-50 text-emerald-700' },
-  CHARGE: { label: 'Trừ điểm trận xong', className: 'bg-slate-200 text-slate-800' },
-  ADJUST: { label: 'Điều chỉnh Admin', className: 'bg-indigo-100 text-indigo-800' },
+  [PointTxType.MONTHLY_GRANT]: { label: 'Cấp miễn phí tháng', className: 'bg-emerald-100 text-emerald-800' },
+  [PointTxType.PURCHASE]: { label: 'Mua gói điểm', className: 'bg-blue-100 text-blue-800' },
+  [PointTxType.RESERVE]: { label: 'Tạm giữ đăng kèo', className: 'bg-amber-100 text-amber-800' },
+  [PointTxType.RELEASE]: { label: 'Hoàn điểm tạm giữ', className: 'bg-emerald-50 text-emerald-700' },
+  [PointTxType.CHARGE]: { label: 'Trừ điểm trận xong', className: 'bg-slate-200 text-slate-800' },
+  [PointTxType.ADJUST]: { label: 'Điều chỉnh Admin', className: 'bg-indigo-100 text-indigo-800' },
 };
 
 export default function OwnerPointsPage() {
@@ -37,12 +37,15 @@ export default function OwnerPointsPage() {
 
   // Automatically close QR modal & notify once PayOS webhook credits the purchased points
   useEffect(() => {
-    if (activeQr && points && initialPaidPointsRef.current !== null) {
-      if (points.paidPoints > initialPaidPointsRef.current) {
-        setActiveQr(null);
-        initialPaidPointsRef.current = null;
-        showToast('Đã nhận thanh toán VietQR và cộng điểm vào tài khoản!');
-      }
+    if (
+      activeQr &&
+      points &&
+      initialPaidPointsRef.current !== null &&
+      points.paidPoints > initialPaidPointsRef.current
+    ) {
+      setActiveQr(null);
+      initialPaidPointsRef.current = null;
+      showToast('Đã nhận thanh toán VietQR và cộng điểm vào tài khoản!');
     }
   }, [activeQr, points, showToast]);
 

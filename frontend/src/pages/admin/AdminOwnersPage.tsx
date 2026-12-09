@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, MapPin, Phone, X } from 'lucide-react';
 import {
@@ -11,13 +11,13 @@ import { formatDateTimeVn } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { ApprovalStatusBadge } from '../../components/common/StatusBadge';
 import { Modal } from '../../components/common/Modal';
-import type { ApprovalStatus, OwnerProfileApplication } from '../../types/domain';
+import { ApprovalStatus, type OwnerProfileApplication } from '../../types/domain';
 
 export default function AdminOwnersPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [statusTab, setStatusTab] = useState<ApprovalStatus>('PENDING');
+  const [statusTab, setStatusTab] = useState<ApprovalStatus>(ApprovalStatus.PENDING);
   const [rejectTarget, setRejectTarget] = useState<OwnerProfileApplication | null>(null);
   const [rejectReason, setRejectReason] = useState('');
 
@@ -48,6 +48,88 @@ export default function AdminOwnersPage() {
     onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể từ chối hồ sơ chủ sân.'), 'error'),
   });
 
+  let ownersContent: ReactNode;
+  if (isLoading) {
+    ownersContent = <div className="h-48 animate-pulse bg-slate-50" />;
+  } else if (owners.length === 0) {
+    ownersContent = (
+      <div className="p-10 text-center text-sm text-slate-500">
+        Không có hồ sơ chủ sân nào ở trạng thái này.
+      </div>
+    );
+  } else {
+    ownersContent = (
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
+              <th className="px-4 py-3.5 font-semibold">Tên cơ sở & Địa chỉ</th>
+              <th className="px-4 py-3.5 font-semibold">Người đại diện</th>
+              <th className="px-4 py-3.5 font-semibold">Ngày gửi</th>
+              <th className="px-4 py-3.5 font-semibold">Trạng thái</th>
+              <th className="px-4 py-3.5 font-semibold text-right">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {owners.map((o) => (
+              <tr key={o.userId} className="hover:bg-slate-50/70">
+                <td className="px-4 py-3.5">
+                  <p className="font-bold text-slate-900">{o.businessName}</p>
+                  <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5">
+                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    {o.address}
+                  </p>
+                  {o.rejectReason && (
+                    <p className="text-xs text-red-600 mt-1">Lý do từ chối: {o.rejectReason}</p>
+                  )}
+                </td>
+                <td className="px-4 py-3.5">
+                  <p className="font-semibold text-slate-900">{o.fullName}</p>
+                  <p className="text-xs text-slate-500">{o.email}</p>
+                  <p className="text-xs text-slate-500 inline-flex items-center gap-1 tabular-nums">
+                    <Phone className="w-3 h-3" /> {o.phone}
+                  </p>
+                </td>
+                <td className="px-4 py-3.5 text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                  {formatDateTimeVn(o.createdAt)}
+                </td>
+                <td className="px-4 py-3.5">
+                  <ApprovalStatusBadge status={o.approvalStatus} />
+                </td>
+                <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                  {o.approvalStatus === ApprovalStatus.PENDING ? (
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={approveMutation.isPending}
+                        onClick={() => approveMutation.mutate(o.userId)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold"
+                      >
+                        <Check className="w-3.5 h-3.5" /> Duyệt
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectTarget(o);
+                          setRejectReason('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 text-xs font-bold"
+                      >
+                        <X className="w-3.5 h-3.5" /> Từ chối
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-xs text-slate-400">Đã xử lý</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <header>
@@ -60,9 +142,9 @@ export default function AdminOwnersPage() {
       <div className="flex flex-wrap items-center gap-2">
         {(
           [
-            { key: 'PENDING', label: 'Chờ duyệt' },
-            { key: 'APPROVED', label: 'Đã duyệt' },
-            { key: 'REJECTED', label: 'Đã từ chối' },
+            { key: ApprovalStatus.PENDING, label: 'Chờ duyệt' },
+            { key: ApprovalStatus.APPROVED, label: 'Đã duyệt' },
+            { key: ApprovalStatus.REJECTED, label: 'Đã từ chối' },
           ] as { key: ApprovalStatus; label: string }[]
         ).map((t) => (
           <button
@@ -81,82 +163,7 @@ export default function AdminOwnersPage() {
       </div>
 
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {isLoading ? (
-          <div className="h-48 animate-pulse bg-slate-50" />
-        ) : owners.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">
-            Không có hồ sơ chủ sân nào ở trạng thái này.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
-                  <th className="px-4 py-3.5 font-semibold">Tên cơ sở & Địa chỉ</th>
-                  <th className="px-4 py-3.5 font-semibold">Người đại diện</th>
-                  <th className="px-4 py-3.5 font-semibold">Ngày gửi</th>
-                  <th className="px-4 py-3.5 font-semibold">Trạng thái</th>
-                  <th className="px-4 py-3.5 font-semibold text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {owners.map((o) => (
-                  <tr key={o.userId} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3.5">
-                      <p className="font-bold text-slate-900">{o.businessName}</p>
-                      <p className="text-xs text-slate-600 flex items-center gap-1 mt-0.5">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        {o.address}
-                      </p>
-                      {o.rejectReason && (
-                        <p className="text-xs text-red-600 mt-1">Lý do từ chối: {o.rejectReason}</p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <p className="font-semibold text-slate-900">{o.fullName}</p>
-                      <p className="text-xs text-slate-500">{o.email}</p>
-                      <p className="text-xs text-slate-500 inline-flex items-center gap-1 tabular-nums">
-                        <Phone className="w-3 h-3" /> {o.phone}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-500 tabular-nums whitespace-nowrap">
-                      {formatDateTimeVn(o.createdAt)}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <ApprovalStatusBadge status={o.approvalStatus} />
-                    </td>
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      {o.approvalStatus === 'PENDING' ? (
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={approveMutation.isPending}
-                            onClick={() => approveMutation.mutate(o.userId)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold"
-                          >
-                            <Check className="w-3.5 h-3.5" /> Duyệt
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRejectTarget(o);
-                              setRejectReason('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 text-xs font-bold"
-                          >
-                            <X className="w-3.5 h-3.5" /> Từ chối
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-slate-400">Đã xử lý</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {ownersContent}
       </section>
 
       <Modal
