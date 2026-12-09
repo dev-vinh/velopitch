@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.time.Instant;
 import java.util.UUID;
 
 public final class AuthDtos {
@@ -25,17 +26,33 @@ public final class AuthDtos {
             @NotBlank String password
     ) {}
 
+    public record UpdateProfileRequest(
+            @NotBlank @Size(max = 150) String fullName,
+            @Size(max = 30) String phone
+    ) {}
+
     public record AuthResponse(
             String accessToken,
             UserSummary user
+    ) {}
+
+    public record AuthResult(
+            AuthResponse response,
+            String rawRefreshToken
     ) {}
 
     public record UserSummary(
             UUID id,
             String email,
             String fullName,
+            String phone,
             String role,
             String status,
-            int consecutiveCancels
+            String lockedReason,
+            int consecutiveCancels,
+            String ownerApprovalStatus,
+            String businessName,
+            String businessAddress,
+            Instant createdAt
     ) {}
 }
