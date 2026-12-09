@@ -2,7 +2,10 @@ package com.velopitch.sheetsync.domain;
 
 import com.velopitch.common.entity.BaseEntity;
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
@@ -10,6 +13,9 @@ import java.util.UUID;
 
 @Getter
 @Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 @Entity
 @Table(name = "sheet_connections")
 public class SheetConnection extends BaseEntity {
@@ -41,6 +47,7 @@ public class SheetConnection extends BaseEntity {
     @Column(name = "token_expires_at")
     private Instant tokenExpiresAt;
 
+    @Builder.Default
     @Column(nullable = false, length = 20)
     private String status = "ACTIVE";
 

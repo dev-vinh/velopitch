@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import lombok.Builder;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -38,6 +40,7 @@ public final class MatchDtos {
             @NotNull OwnerReportSide side
     ) {}
 
+    @Builder
     public record TeamBriefDto(
             UUID id,
             String name,
@@ -48,6 +51,7 @@ public final class MatchDtos {
             String captainPhone
     ) {}
 
+    @Builder
     public record DepositBriefDto(
             UUID id,
             UUID matchId,
@@ -62,6 +66,7 @@ public final class MatchDtos {
             String transferNote
     ) {}
 
+    @Builder
     public record MatchDto(
             UUID id,
             String code,

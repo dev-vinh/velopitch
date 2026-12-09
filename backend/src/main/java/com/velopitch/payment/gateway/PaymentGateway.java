@@ -1,5 +1,7 @@
 package com.velopitch.payment.gateway;
 
+import lombok.Builder;
+
 import java.time.Instant;
 import java.util.Map;
 
@@ -10,6 +12,7 @@ public interface PaymentGateway {
 
     String gatewayName();
 
+    @Builder
     record CreateQrRequest(
             long numericOrderCode,
             long amount,
@@ -19,6 +22,7 @@ public interface PaymentGateway {
             String cancelUrl
     ) {}
 
+    @Builder
     record CreateQrResult(
             String gatewayOrderCode,
             String qrPayload,

@@ -1,7 +1,10 @@
 package com.velopitch.payment.domain;
 
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -13,6 +16,9 @@ import java.util.UUID;
 
 @Getter
 @Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 @Entity
 @Table(name = "webhook_events")
 public class WebhookEvent {
@@ -26,6 +32,7 @@ public class WebhookEvent {
     @Column(name = "gateway_txn_id", nullable = false, length = 120)
     private String gatewayTxnId;
 
+    @Builder.Default
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "raw_body", nullable = false, columnDefinition = "jsonb")
     private Map<String, Object> rawBody = new HashMap<>();

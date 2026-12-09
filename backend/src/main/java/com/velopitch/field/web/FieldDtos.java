@@ -5,6 +5,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import lombok.Builder;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -29,6 +31,7 @@ public final class FieldDtos {
             Boolean active
     ) {}
 
+    @Builder
     public record PitchDto(
             UUID id,
             UUID fieldId,
@@ -37,6 +40,7 @@ public final class FieldDtos {
             boolean isActive
     ) {}
 
+    @Builder
     public record FieldDto(
             UUID id,
             UUID ownerUserId,

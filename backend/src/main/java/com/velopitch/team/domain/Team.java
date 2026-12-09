@@ -2,13 +2,19 @@ package com.velopitch.team.domain;
 
 import com.velopitch.common.entity.BaseEntity;
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.util.UUID;
 
 @Getter
 @Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 @Entity
 @Table(name = "teams")
 public class Team extends BaseEntity {
@@ -32,6 +38,7 @@ public class Team extends BaseEntity {
     @Column(name = "logo_url")
     private String logoUrl;
 
+    @Builder.Default
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 }

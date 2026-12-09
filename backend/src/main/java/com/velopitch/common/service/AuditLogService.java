@@ -22,16 +22,17 @@ public class AuditLogService {
                        Map<String, Object> beforeState,
                        Map<String, Object> afterState,
                        String ip) {
-        AuditLog log = new AuditLog();
-        log.setId(UUID.randomUUID());
-        log.setActorUserId(actorUserId);
-        log.setAction(action);
-        log.setEntityType(entityType);
-        log.setEntityId(entityId);
-        log.setBeforeState(beforeState);
-        log.setAfterState(afterState);
-        log.setIp(ip);
-        log.setAt(Instant.now());
+        AuditLog log = AuditLog.builder()
+                .id(UUID.randomUUID())
+                .actorUserId(actorUserId)
+                .action(action)
+                .entityType(entityType)
+                .entityId(entityId)
+                .beforeState(beforeState)
+                .afterState(afterState)
+                .ip(ip)
+                .at(Instant.now())
+                .build();
         auditLogRepository.save(log);
     }
 }

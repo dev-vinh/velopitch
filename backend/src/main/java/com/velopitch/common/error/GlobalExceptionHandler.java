@@ -18,10 +18,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiError> handleBusiness(BusinessException ex) {
-        String traceId = shortTrace();
         ErrorCode code = ex.getErrorCode();
         return ResponseEntity.status(code.getHttpStatus())
-                .body(new ApiError(code.name(), ex.getMessage(), ex.getDetails(), traceId));
+                .body(ApiError.builder()
+                        .code(code.name())
+                        .message(ex.getMessage())
+                        .details(ex.getDetails())
+                        .traceId(shortTrace())
+                        .build());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -31,15 +35,23 @@ public class GlobalExceptionHandler {
             details.put(fe.getField(), fe.getDefaultMessage());
         }
         return ResponseEntity.badRequest()
-                .body(new ApiError(ErrorCode.VALIDATION_ERROR.name(),
-                        ErrorCode.VALIDATION_ERROR.getDefaultMessage(), details, shortTrace()));
+                .body(ApiError.builder()
+                        .code(ErrorCode.VALIDATION_ERROR.name())
+                        .message(ErrorCode.VALIDATION_ERROR.getDefaultMessage())
+                        .details(details)
+                        .traceId(shortTrace())
+                        .build());
     }
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiError> handleAccessDenied(AccessDeniedException ex) {
         return ResponseEntity.status(ErrorCode.FORBIDDEN.getHttpStatus())
-                .body(new ApiError(ErrorCode.FORBIDDEN.name(),
-                        ErrorCode.FORBIDDEN.getDefaultMessage(), Map.of(), shortTrace()));
+                .body(ApiError.builder()
+                        .code(ErrorCode.FORBIDDEN.name())
+                        .message(ErrorCode.FORBIDDEN.getDefaultMessage())
+                        .details(Map.of())
+                        .traceId(shortTrace())
+                        .build());
     }
 
     @ExceptionHandler(Exception.class)
@@ -47,8 +59,12 @@ public class GlobalExceptionHandler {
         String traceId = shortTrace();
         log.error("Unhandled error traceId={}", traceId, ex);
         return ResponseEntity.internalServerError()
-                .body(new ApiError(ErrorCode.INTERNAL_ERROR.name(),
-                        ErrorCode.INTERNAL_ERROR.getDefaultMessage(), Map.of(), traceId));
+                .body(ApiError.builder()
+                        .code(ErrorCode.INTERNAL_ERROR.name())
+                        .message(ErrorCode.INTERNAL_ERROR.getDefaultMessage())
+                        .details(Map.of())
+                        .traceId(traceId)
+                        .build());
     }
 
     private String shortTrace() {

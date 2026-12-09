@@ -2,18 +2,22 @@ package com.velopitch.sheetsync.web;
 
 import jakarta.validation.constraints.NotBlank;
 
+import lombok.Builder;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 public final class SheetSyncDtos {
 
+    @Builder
     public record RowErrorDto(
             int rowNumber,
             String column,
             String message
     ) {}
 
+    @Builder
     public record SyncLogDto(
             UUID id,
             String direction,
@@ -23,6 +27,7 @@ public final class SheetSyncDtos {
             Instant at
     ) {}
 
+    @Builder
     public record SheetConnectionDto(
             UUID id,
             UUID fieldId,

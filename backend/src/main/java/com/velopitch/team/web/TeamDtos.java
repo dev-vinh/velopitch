@@ -7,6 +7,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import lombok.Builder;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -32,6 +34,7 @@ public final class TeamDtos {
             @Min(1) @Max(99) Integer jerseyNo
     ) {}
 
+    @Builder
     public record TeamMemberDto(
             UUID id,
             UUID teamId,
@@ -40,6 +43,7 @@ public final class TeamDtos {
             Integer jerseyNo
     ) {}
 
+    @Builder
     public record TeamDto(
             UUID id,
             UUID ownerUserId,

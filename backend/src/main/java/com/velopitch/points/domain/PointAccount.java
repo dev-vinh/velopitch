@@ -1,7 +1,10 @@
 package com.velopitch.points.domain;
 
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
@@ -10,6 +13,9 @@ import java.util.UUID;
 
 @Getter
 @Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 @Entity
 @Table(name = "point_accounts")
 public class PointAccount {
@@ -18,12 +24,15 @@ public class PointAccount {
     @Column(name = "owner_user_id")
     private UUID ownerUserId;
 
+    @Builder.Default
     @Column(name = "free_points", nullable = false)
     private int freePoints = 0;
 
+    @Builder.Default
     @Column(name = "paid_points", nullable = false)
     private int paidPoints = 0;
 
+    @Builder.Default
     @Column(name = "reserved_points", nullable = false)
     private int reservedPoints = 0;
 

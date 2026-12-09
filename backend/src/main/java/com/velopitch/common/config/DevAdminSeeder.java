@@ -29,14 +29,15 @@ public class DevAdminSeeder implements ApplicationRunner {
         if (userRepository.existsByEmailIgnoreCase(email)) {
             return;
         }
-        User admin = new User();
-        admin.setId(UUID.randomUUID());
-        admin.setEmail(email);
-        admin.setPasswordHash(passwordEncoder.encode("Admin@123456"));
-        admin.setFullName("Quản trị viên VeloPitch");
-        admin.setPhone("0900000000");
-        admin.setRole(UserRole.ADMIN);
-        admin.setStatus(UserStatus.ACTIVE);
+        User admin = User.builder()
+                .id(UUID.randomUUID())
+                .email(email)
+                .passwordHash(passwordEncoder.encode("Admin@123456"))
+                .fullName("Quản trị viên VeloPitch")
+                .phone("0900000000")
+                .role(UserRole.ADMIN)
+                .status(UserStatus.ACTIVE)
+                .build();
         userRepository.save(admin);
         log.info("Seeded dev admin account: {}", email);
     }

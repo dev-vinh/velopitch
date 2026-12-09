@@ -4,6 +4,8 @@ import com.velopitch.slot.domain.SlotStatus;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
+import lombok.Builder;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -21,6 +23,7 @@ public final class SlotDtos {
             @NotNull SlotStatus status
     ) {}
 
+    @Builder
     public record SlotDto(
             UUID id,
             UUID fieldId,

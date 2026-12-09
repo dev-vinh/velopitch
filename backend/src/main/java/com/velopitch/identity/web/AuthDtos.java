@@ -6,6 +6,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import lombok.Builder;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -31,16 +33,19 @@ public final class AuthDtos {
             @Size(max = 30) String phone
     ) {}
 
+    @Builder
     public record AuthResponse(
             String accessToken,
             UserSummary user
     ) {}
 
+    @Builder
     public record AuthResult(
             AuthResponse response,
             String rawRefreshToken
     ) {}
 
+    @Builder
     public record UserSummary(
             UUID id,
             String email,
