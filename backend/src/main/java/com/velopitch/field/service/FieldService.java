@@ -9,7 +9,6 @@ import com.velopitch.field.repo.FieldRepository;
 import com.velopitch.field.repo.PitchRepository;
 import com.velopitch.field.web.FieldDtos;
 import com.velopitch.identity.domain.ApprovalStatus;
-import com.velopitch.identity.domain.OwnerProfile;
 import com.velopitch.identity.repo.OwnerProfileRepository;
 import com.velopitch.slot.domain.SlotStatus;
 import com.velopitch.slot.repo.SlotRepository;
@@ -21,6 +20,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -34,28 +34,27 @@ public class FieldService {
 
     @Transactional(readOnly = true)
     public List<FieldDtos.FieldDto> listPublicFields(String district, PitchType pitchType, String search) {
-        List<Field> fields = fieldRepository.findByActiveTrueOrderByCreatedAtDesc();
-        return fields.stream()
-                .filter(f -> district == null || district.isBlank() || f.getDistrict().equalsIgnoreCase(district.trim()))
-                .filter(f -> {
-                    if (search == null || search.isBlank()) return true;
-                    String q = search.trim().toLowerCase();
-                    return f.getName().toLowerCase().contains(q)
-                            || f.getAddress().toLowerCase().contains(q)
-                            || f.getDistrict().toLowerCase().contains(q);
-                })
+        Optional<String> districtOpt = Optional.ofNullable(district).map(String::trim).filter(s -> !s.isBlank());
+        Optional<String> searchOpt = Optional.ofNullable(search).map(s -> s.trim().toLowerCase()).filter(s -> !s.isBlank());
+
+        return fieldRepository.findByActiveTrueOrderByCreatedAtDesc().stream()
+                .filter(f -> districtOpt.map(d -> f.getDistrict().equalsIgnoreCase(d)).orElse(true))
+                .filter(f -> searchOpt.map(q -> f.getName().toLowerCase().contains(q)
+                        || f.getAddress().toLowerCase().contains(q)
+                        || f.getDistrict().toLowerCase().contains(q)).orElse(true))
                 .map(this::toDto)
-                .filter(dto -> pitchType == null || dto.pitches().stream()
-                        .anyMatch(p -> p.pitchType().equals(pitchType.name())))
+                .filter(dto -> Optional.ofNullable(pitchType)
+                        .map(pt -> dto.pitches().stream().anyMatch(p -> p.pitchType().equals(pt.name())))
+                        .orElse(true))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public FieldDtos.FieldDto getField(UUID id) {
-        Field field = fieldRepository.findById(id)
+        return fieldRepository.findById(id)
                 .filter(Field::isActive)
+                .map(this::toDto)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        return toDto(field);
     }
 
     @Transactional(readOnly = true)
@@ -69,17 +68,17 @@ public class FieldService {
     public FieldDtos.FieldDto createField(UUID ownerUserId, FieldDtos.CreateFieldRequest req) {
         ensureOwnerApproved(ownerUserId);
 
-        Field field = new Field();
-        field.setId(UUID.randomUUID());
-        field.setOwnerUserId(ownerUserId);
-        field.setName(req.name().trim());
-        field.setAddress(req.address().trim());
-        field.setDistrict(req.district().trim());
-        field.setDescription(req.description() != null ? req.description().trim() : null);
-        field.setPhonePublic(req.phonePublic() != null ? req.phonePublic().trim() : null);
-        field.setImages(req.images() != null ? new ArrayList<>(req.images()) : new ArrayList<>());
-        field.setActive(true);
-        fieldRepository.save(field);
+        Field field = fieldRepository.save(Field.builder()
+                .id(UUID.randomUUID())
+                .ownerUserId(ownerUserId)
+                .name(req.name().trim())
+                .address(req.address().trim())
+                .district(req.district().trim())
+                .description(Optional.ofNullable(req.description()).map(String::trim).orElse(null))
+                .phonePublic(Optional.ofNullable(req.phonePublic()).map(String::trim).orElse(null))
+                .images(Optional.ofNullable(req.images()).map(ArrayList::new).orElseGet(ArrayList::new))
+                .active(true)
+                .build());
         return toDto(field);
     }
 
@@ -96,13 +95,13 @@ public class FieldService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Tên sân con đã tồn tại trong cụm sân này.");
         }
 
-        Pitch pitch = new Pitch();
-        pitch.setId(UUID.randomUUID());
-        pitch.setFieldId(fieldId);
-        pitch.setName(trimmedName);
-        pitch.setPitchType(req.pitchType());
-        pitch.setActive(true);
-        pitchRepository.save(pitch);
+        Pitch pitch = pitchRepository.save(Pitch.builder()
+                .id(UUID.randomUUID())
+                .fieldId(fieldId)
+                .name(trimmedName)
+                .pitchType(req.pitchType())
+                .active(true)
+                .build());
         return toPitchDto(pitch);
     }
 
@@ -115,22 +114,16 @@ public class FieldService {
         if (!field.getOwnerUserId().equals(ownerUserId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-        if (req.name() != null && !req.name().isBlank()) {
-            pitch.setName(req.name().trim());
-        }
-        if (req.active() != null) {
-            pitch.setActive(req.active());
-        }
+        Optional.ofNullable(req.name()).map(String::trim).filter(s -> !s.isBlank()).ifPresent(pitch::setName);
+        Optional.ofNullable(req.active()).ifPresent(pitch::setActive);
         pitchRepository.save(pitch);
         return toPitchDto(pitch);
     }
 
     public void ensureOwnerApproved(UUID ownerUserId) {
-        OwnerProfile profile = ownerProfileRepository.findById(ownerUserId)
+        ownerProfileRepository.findById(ownerUserId)
+                .filter(p -> p.getApprovalStatus() == ApprovalStatus.APPROVED)
                 .orElseThrow(() -> new BusinessException(ErrorCode.OWNER_NOT_APPROVED));
-        if (profile.getApprovalStatus() != ApprovalStatus.APPROVED) {
-            throw new BusinessException(ErrorCode.OWNER_NOT_APPROVED);
-        }
     }
 
     public FieldDtos.FieldDto toDto(Field field) {
@@ -147,24 +140,30 @@ public class FieldService {
             maxPrice = slotRepository.findMaxPriceByPitchIds(pitchIds);
         }
 
-        return new FieldDtos.FieldDto(
-                field.getId(),
-                field.getOwnerUserId(),
-                field.getName(),
-                field.getAddress(),
-                field.getDistrict(),
-                field.getDescription(),
-                field.getPhonePublic(),
-                field.getImages() != null ? field.getImages() : List.of(),
-                field.isActive(),
-                pitches.stream().map(this::toPitchDto).toList(),
-                openSlots,
-                minPrice,
-                maxPrice
-        );
+        return FieldDtos.FieldDto.builder()
+                .id(field.getId())
+                .ownerUserId(field.getOwnerUserId())
+                .name(field.getName())
+                .address(field.getAddress())
+                .district(field.getDistrict())
+                .description(field.getDescription())
+                .phonePublic(field.getPhonePublic())
+                .images(Optional.ofNullable(field.getImages()).orElseGet(List::of))
+                .isActive(field.isActive())
+                .pitches(pitches.stream().map(this::toPitchDto).toList())
+                .openSlots7Days(openSlots)
+                .minPrice(minPrice)
+                .maxPrice(maxPrice)
+                .build();
     }
 
     private FieldDtos.PitchDto toPitchDto(Pitch p) {
-        return new FieldDtos.PitchDto(p.getId(), p.getFieldId(), p.getName(), p.getPitchType().name(), p.isActive());
+        return FieldDtos.PitchDto.builder()
+                .id(p.getId())
+                .fieldId(p.getFieldId())
+                .name(p.getName())
+                .pitchType(p.getPitchType().name())
+                .isActive(p.isActive())
+                .build();
     }
 }

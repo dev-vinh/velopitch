@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -44,10 +45,10 @@ public class AdminUserController {
                 .filter(u -> role == null || u.getRole() == role)
                 .filter(u -> status == null || u.getStatus() == status)
                 .map(u -> {
-                    OwnerProfile p = u.getRole() == UserRole.OWNER
-                            ? ownerProfileRepository.findById(u.getId()).orElse(null)
-                            : null;
-                    return authService.toSummary(u, p);
+                    Optional<OwnerProfile> profileOpt = u.getRole() == UserRole.OWNER
+                            ? ownerProfileRepository.findById(u.getId())
+                            : Optional.empty();
+                    return authService.toSummary(u, profileOpt);
                 })
                 .toList();
     }
@@ -64,9 +65,11 @@ public class AdminUserController {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Không thể khóa tài khoản Admin.");
         }
         String beforeStatus = user.getStatus().name();
-        String reason = req != null && req.reason() != null && !req.reason().isBlank()
-                ? req.reason().trim()
-                : "Khóa bởi quản trị viên";
+        String reason = Optional.ofNullable(req)
+                .map(LockUserRequest::reason)
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .orElse("Khóa bởi quản trị viên");
         user.setStatus(UserStatus.LOCKED);
         user.setLockedReason(reason);
         userRepository.save(user);
@@ -76,7 +79,7 @@ public class AdminUserController {
                 Map.of("status", beforeStatus), Map.of("status", "LOCKED", "lockedReason", reason),
                 httpReq.getRemoteAddr());
 
-        return authService.toSummary(user, null);
+        return authService.toSummary(user, Optional.empty());
     }
 
     @PostMapping("/{userId}/unlock")
@@ -100,6 +103,6 @@ public class AdminUserController {
                 Map.of("status", "ACTIVE", "consecutiveCancels", 0),
                 httpReq.getRemoteAddr());
 
-        return authService.toSummary(user, null);
+        return authService.toSummary(user, Optional.empty());
     }
 }

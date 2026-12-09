@@ -46,67 +46,57 @@ public class AuthService {
             throw new BusinessException(ErrorCode.EMAIL_ALREADY_EXISTS);
         }
 
-        User user = new User();
-        user.setId(UUID.randomUUID());
-        user.setEmail(req.email().trim().toLowerCase());
-        user.setPasswordHash(passwordEncoder.encode(req.password()));
-        user.setFullName(req.fullName().trim());
-        user.setPhone(req.phone() != null ? req.phone().trim() : null);
-        user.setRole(req.role());
-        user.setStatus(req.role() == UserRole.OWNER ? UserStatus.PENDING : UserStatus.ACTIVE);
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .email(req.email().trim().toLowerCase())
+                .passwordHash(passwordEncoder.encode(req.password()))
+                .fullName(req.fullName().trim())
+                .phone(trimOrNull(req.phone()))
+                .role(req.role())
+                .status(req.role() == UserRole.OWNER ? UserStatus.PENDING : UserStatus.ACTIVE)
+                .build();
         userRepository.save(user);
 
-        OwnerProfile profile = null;
+        Optional<OwnerProfile> profile = Optional.empty();
         if (req.role() == UserRole.OWNER) {
-            if (req.businessName() == null || req.businessName().isBlank()
-                    || req.address() == null || req.address().isBlank()) {
+            String businessName = trimOrEmpty(req.businessName());
+            String address = trimOrEmpty(req.address());
+            if (businessName.isEmpty() || address.isEmpty()) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                         "Chủ sân bắt buộc nhập tên cơ sở và địa chỉ.");
             }
-            profile = new OwnerProfile();
-            profile.setUserId(user.getId());
-            profile.setBusinessName(req.businessName().trim());
-            profile.setAddress(req.address().trim());
-            profile.setApprovalStatus(ApprovalStatus.PENDING);
-            ownerProfileRepository.save(profile);
+            OwnerProfile savedProfile = ownerProfileRepository.save(OwnerProfile.builder()
+                    .userId(user.getId())
+                    .businessName(businessName)
+                    .address(address)
+                    .approvalStatus(ApprovalStatus.PENDING)
+                    .build());
+            profile = Optional.of(savedProfile);
         }
 
-        String rawRefresh = issueRefreshToken(user.getId(), userAgent);
-        AuthDtos.AuthResponse response = new AuthDtos.AuthResponse(
-                jwtService.generateAccessToken(user),
-                toSummary(user, profile)
-        );
-        return new AuthDtos.AuthResult(response, rawRefresh);
+        return buildAuthResult(user, profile, userAgent);
     }
 
     @Transactional
     public AuthDtos.AuthResult login(AuthDtos.LoginRequest req, String ip, String userAgent) {
         loginAttemptService.checkNotBlocked(req.email(), ip);
 
-        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(req.email().trim());
-        if (userOpt.isEmpty() || !passwordEncoder.matches(req.password(), userOpt.get().getPasswordHash())) {
-            loginAttemptService.recordFailure(req.email(), ip);
-            throw new BusinessException(ErrorCode.UNAUTHENTICATED, "Email hoặc mật khẩu không đúng.");
-        }
+        User user = userRepository.findByEmailIgnoreCase(req.email().trim())
+                .filter(u -> passwordEncoder.matches(req.password(), u.getPasswordHash()))
+                .orElseThrow(() -> {
+                    loginAttemptService.recordFailure(req.email(), ip);
+                    return new BusinessException(ErrorCode.UNAUTHENTICATED, "Email hoặc mật khẩu không đúng.");
+                });
 
-        User user = userOpt.get();
         if (user.getStatus() == UserStatus.LOCKED) {
-            throw new BusinessException(ErrorCode.ACCOUNT_LOCKED,
-                    user.getLockedReason() != null
-                            ? "Tài khoản đang bị khóa: " + user.getLockedReason()
-                            : ErrorCode.ACCOUNT_LOCKED.getDefaultMessage());
+            String message = Optional.ofNullable(user.getLockedReason())
+                    .map(reason -> "Tài khoản đang bị khóa: " + reason)
+                    .orElse(ErrorCode.ACCOUNT_LOCKED.getDefaultMessage());
+            throw new BusinessException(ErrorCode.ACCOUNT_LOCKED, message);
         }
 
         loginAttemptService.recordSuccess(req.email(), ip);
-        String rawRefresh = issueRefreshToken(user.getId(), userAgent);
-        OwnerProfile profile = user.getRole() == UserRole.OWNER
-                ? ownerProfileRepository.findById(user.getId()).orElse(null)
-                : null;
-        AuthDtos.AuthResponse response = new AuthDtos.AuthResponse(
-                jwtService.generateAccessToken(user),
-                toSummary(user, profile)
-        );
-        return new AuthDtos.AuthResult(response, rawRefresh);
+        return buildAuthResult(user, findOwnerProfile(user), userAgent);
     }
 
     /**
@@ -116,16 +106,15 @@ public class AuthService {
      */
     @Transactional(noRollbackFor = BusinessException.class)
     public AuthDtos.AuthResult refresh(String rawRefreshToken, String userAgent) {
-        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
-            throw new BusinessException(ErrorCode.TOKEN_EXPIRED, "Thiếu refresh token.");
-        }
-        String hash = sha256Hex(rawRefreshToken);
-        RefreshToken existing = refreshTokenRepository.findByTokenHash(hash)
+        String token = Optional.ofNullable(rawRefreshToken)
+                .filter(s -> !s.isBlank())
+                .orElseThrow(() -> new BusinessException(ErrorCode.TOKEN_EXPIRED, "Thiếu refresh token."));
+
+        RefreshToken existing = refreshTokenRepository.findByTokenHash(sha256Hex(token))
                 .orElseThrow(() -> new BusinessException(ErrorCode.TOKEN_EXPIRED, "Phiên đăng nhập không hợp lệ."));
 
         Instant now = Instant.now();
         if (existing.getRevokedAt() != null) {
-            // Reuse detected: invalidate entire family for safety
             refreshTokenRepository.revokeAllActiveByUserId(existing.getUserId(), now);
             throw new BusinessException(ErrorCode.TOKEN_EXPIRED, "Phát hiện phiên bất thường, vui lòng đăng nhập lại.");
         }
@@ -145,40 +134,27 @@ public class AuthService {
         existing.setRevokedAt(now);
         refreshTokenRepository.save(existing);
 
-        String newRawRefresh = issueRefreshToken(user.getId(), userAgent);
-        OwnerProfile profile = user.getRole() == UserRole.OWNER
-                ? ownerProfileRepository.findById(user.getId()).orElse(null)
-                : null;
-
-        AuthDtos.AuthResponse response = new AuthDtos.AuthResponse(
-                jwtService.generateAccessToken(user),
-                toSummary(user, profile)
-        );
-        return new AuthDtos.AuthResult(response, newRawRefresh);
+        return buildAuthResult(user, findOwnerProfile(user), userAgent);
     }
 
     @Transactional
     public void logout(String rawRefreshToken) {
-        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
-            return;
-        }
-        String hash = sha256Hex(rawRefreshToken);
-        refreshTokenRepository.findByTokenHash(hash).ifPresent(rt -> {
-            if (rt.getRevokedAt() == null) {
-                rt.setRevokedAt(Instant.now());
-                refreshTokenRepository.save(rt);
-            }
-        });
+        Optional.ofNullable(rawRefreshToken)
+                .filter(s -> !s.isBlank())
+                .map(AuthService::sha256Hex)
+                .flatMap(refreshTokenRepository::findByTokenHash)
+                .filter(rt -> rt.getRevokedAt() == null)
+                .ifPresent(rt -> {
+                    rt.setRevokedAt(Instant.now());
+                    refreshTokenRepository.save(rt);
+                });
     }
 
     @Transactional(readOnly = true)
     public AuthDtos.UserSummary getMe(UUID userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        OwnerProfile profile = user.getRole() == UserRole.OWNER
-                ? ownerProfileRepository.findById(userId).orElse(null)
-                : null;
-        return toSummary(user, profile);
+        return toSummary(user, findOwnerProfile(user));
     }
 
     @Transactional
@@ -186,30 +162,44 @@ public class AuthService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         user.setFullName(req.fullName().trim());
-        user.setPhone(req.phone() != null ? req.phone().trim() : null);
+        user.setPhone(trimOrNull(req.phone()));
         userRepository.save(user);
-
-        OwnerProfile profile = user.getRole() == UserRole.OWNER
-                ? ownerProfileRepository.findById(userId).orElse(null)
-                : null;
-        return toSummary(user, profile);
+        return toSummary(user, findOwnerProfile(user));
     }
 
-    public AuthDtos.UserSummary toSummary(User u, OwnerProfile profile) {
-        return new AuthDtos.UserSummary(
-                u.getId(),
-                u.getEmail(),
-                u.getFullName(),
-                u.getPhone(),
-                u.getRole().name(),
-                u.getStatus().name(),
-                u.getLockedReason(),
-                u.getConsecutiveCancels(),
-                profile != null ? profile.getApprovalStatus().name() : null,
-                profile != null ? profile.getBusinessName() : null,
-                profile != null ? profile.getAddress() : null,
-                u.getCreatedAt()
-        );
+    public AuthDtos.UserSummary toSummary(User u, Optional<OwnerProfile> profileOpt) {
+        return AuthDtos.UserSummary.builder()
+                .id(u.getId())
+                .email(u.getEmail())
+                .fullName(u.getFullName())
+                .phone(u.getPhone())
+                .role(u.getRole().name())
+                .status(u.getStatus().name())
+                .lockedReason(u.getLockedReason())
+                .consecutiveCancels(u.getConsecutiveCancels())
+                .ownerApprovalStatus(profileOpt.map(p -> p.getApprovalStatus().name()).orElse(null))
+                .businessName(profileOpt.map(OwnerProfile::getBusinessName).orElse(null))
+                .businessAddress(profileOpt.map(OwnerProfile::getAddress).orElse(null))
+                .createdAt(u.getCreatedAt())
+                .build();
+    }
+
+    private Optional<OwnerProfile> findOwnerProfile(User user) {
+        return user.getRole() == UserRole.OWNER
+                ? ownerProfileRepository.findById(user.getId())
+                : Optional.empty();
+    }
+
+    private AuthDtos.AuthResult buildAuthResult(User user, Optional<OwnerProfile> profile, String userAgent) {
+        String rawRefresh = issueRefreshToken(user.getId(), userAgent);
+        AuthDtos.AuthResponse response = AuthDtos.AuthResponse.builder()
+                .accessToken(jwtService.generateAccessToken(user))
+                .user(toSummary(user, profile))
+                .build();
+        return AuthDtos.AuthResult.builder()
+                .response(response)
+                .rawRefreshToken(rawRefresh)
+                .build();
     }
 
     private String issueRefreshToken(UUID userId, String userAgent) {
@@ -217,14 +207,27 @@ public class AuthService {
         SECURE_RANDOM.nextBytes(bytes);
         String raw = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 
-        RefreshToken entity = new RefreshToken();
-        entity.setId(UUID.randomUUID());
-        entity.setUserId(userId);
-        entity.setTokenHash(sha256Hex(raw));
-        entity.setExpiresAt(Instant.now().plus(jwtProperties.getRefreshTtlDays(), ChronoUnit.DAYS));
-        entity.setUserAgent(userAgent != null && userAgent.length() > 250 ? userAgent.substring(0, 250) : userAgent);
+        String trimmedAgent = Optional.ofNullable(userAgent)
+                .map(ua -> ua.length() > 250 ? ua.substring(0, 250) : ua)
+                .orElse(null);
+
+        RefreshToken entity = RefreshToken.builder()
+                .id(UUID.randomUUID())
+                .userId(userId)
+                .tokenHash(sha256Hex(raw))
+                .expiresAt(Instant.now().plus(jwtProperties.getRefreshTtlDays(), ChronoUnit.DAYS))
+                .userAgent(trimmedAgent)
+                .build();
         refreshTokenRepository.save(entity);
         return raw;
+    }
+
+    private static String trimOrNull(String value) {
+        return Optional.ofNullable(value).map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+    }
+
+    private static String trimOrEmpty(String value) {
+        return Optional.ofNullable(value).map(String::trim).orElse("");
     }
 
     public static String sha256Hex(String value) {

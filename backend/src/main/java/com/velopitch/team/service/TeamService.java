@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -29,7 +30,7 @@ public class TeamService {
         User owner = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         return teamRepository.findByOwnerUserIdAndActiveTrueOrderByCreatedAtDesc(userId).stream()
-                .map(t -> toDto(t, owner))
+                .map(t -> toDto(t, Optional.of(owner)))
                 .toList();
     }
 
@@ -42,51 +43,46 @@ public class TeamService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Bạn đã có đội bóng trùng tên này.");
         }
 
-        Team team = new Team();
-        team.setId(UUID.randomUUID());
-        team.setOwnerUserId(userId);
-        team.setName(trimmedName);
-        team.setDistrict(req.district().trim());
-        team.setLevel(req.level());
-        team.setLogoUrl(req.logoUrl());
-        team.setActive(true);
-        teamRepository.save(team);
+        Team team = teamRepository.save(Team.builder()
+                .id(UUID.randomUUID())
+                .ownerUserId(userId)
+                .name(trimmedName)
+                .district(req.district().trim())
+                .level(req.level())
+                .logoUrl(req.logoUrl())
+                .active(true)
+                .build());
 
-        TeamMember captain = new TeamMember();
-        captain.setId(UUID.randomUUID());
-        captain.setTeamId(team.getId());
-        captain.setFullName(owner.getFullName());
-        captain.setPhone(owner.getPhone());
-        captain.setJerseyNo(10);
-        teamMemberRepository.save(captain);
+        teamMemberRepository.save(TeamMember.builder()
+                .id(UUID.randomUUID())
+                .teamId(team.getId())
+                .fullName(owner.getFullName())
+                .phone(owner.getPhone())
+                .jerseyNo(10)
+                .build());
 
-        return toDto(team, owner);
+        return toDto(team, Optional.of(owner));
     }
 
     @Transactional
     public TeamDtos.TeamDto updateTeam(UUID userId, UUID teamId, TeamDtos.UpdateTeamRequest req) {
         Team team = getOwnedTeam(userId, teamId);
-        if (req.name() != null && !req.name().isBlank()) {
-            String nextName = req.name().trim();
-            if (!nextName.equalsIgnoreCase(team.getName())
-                    && teamRepository.existsByOwnerUserIdAndNameIgnoreCase(userId, nextName)) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Tên đội bóng đã tồn tại.");
-            }
-            team.setName(nextName);
-        }
-        if (req.district() != null && !req.district().isBlank()) {
-            team.setDistrict(req.district().trim());
-        }
-        if (req.level() != null) {
-            team.setLevel(req.level());
-        }
-        if (req.logoUrl() != null) {
-            team.setLogoUrl(req.logoUrl());
-        }
+        Optional.ofNullable(req.name())
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .ifPresent(nextName -> {
+                    if (!nextName.equalsIgnoreCase(team.getName())
+                            && teamRepository.existsByOwnerUserIdAndNameIgnoreCase(userId, nextName)) {
+                        throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Tên đội bóng đã tồn tại.");
+                    }
+                    team.setName(nextName);
+                });
+        Optional.ofNullable(req.district()).map(String::trim).filter(s -> !s.isBlank()).ifPresent(team::setDistrict);
+        Optional.ofNullable(req.level()).ifPresent(team::setLevel);
+        Optional.ofNullable(req.logoUrl()).ifPresent(team::setLogoUrl);
         teamRepository.save(team);
 
-        User owner = userRepository.findById(userId).orElse(null);
-        return toDto(team, owner);
+        return toDto(team, userRepository.findById(userId));
     }
 
     @Transactional
@@ -105,16 +101,15 @@ public class TeamService {
     @Transactional
     public TeamDtos.TeamDto addMember(UUID userId, UUID teamId, TeamDtos.AddMemberRequest req) {
         Team team = getOwnedTeam(userId, teamId);
-        TeamMember member = new TeamMember();
-        member.setId(UUID.randomUUID());
-        member.setTeamId(teamId);
-        member.setFullName(req.fullName().trim());
-        member.setPhone(req.phone() != null ? req.phone().trim() : null);
-        member.setJerseyNo(req.jerseyNo());
-        teamMemberRepository.save(member);
+        teamMemberRepository.save(TeamMember.builder()
+                .id(UUID.randomUUID())
+                .teamId(teamId)
+                .fullName(req.fullName().trim())
+                .phone(Optional.ofNullable(req.phone()).map(String::trim).orElse(null))
+                .jerseyNo(req.jerseyNo())
+                .build());
 
-        User owner = userRepository.findById(userId).orElse(null);
-        return toDto(team, owner);
+        return toDto(team, userRepository.findById(userId));
     }
 
     @Transactional
@@ -125,8 +120,7 @@ public class TeamService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         teamMemberRepository.delete(member);
 
-        User owner = userRepository.findById(userId).orElse(null);
-        return toDto(team, owner);
+        return toDto(team, userRepository.findById(userId));
     }
 
     private Team getOwnedTeam(UUID userId, UUID teamId) {
@@ -139,23 +133,29 @@ public class TeamService {
         return team;
     }
 
-    private TeamDtos.TeamDto toDto(Team team, User owner) {
+    private TeamDtos.TeamDto toDto(Team team, Optional<User> ownerOpt) {
         List<TeamDtos.TeamMemberDto> members = teamMemberRepository.findByTeamIdOrderByCreatedAtAsc(team.getId())
                 .stream()
-                .map(m -> new TeamDtos.TeamMemberDto(
-                        m.getId(), m.getTeamId(), m.getFullName(), m.getPhone(), m.getJerseyNo()))
+                .map(m -> TeamDtos.TeamMemberDto.builder()
+                        .id(m.getId())
+                        .teamId(m.getTeamId())
+                        .fullName(m.getFullName())
+                        .phone(m.getPhone())
+                        .jerseyNo(m.getJerseyNo())
+                        .build())
                 .toList();
-        return new TeamDtos.TeamDto(
-                team.getId(),
-                team.getOwnerUserId(),
-                team.getName(),
-                team.getDistrict(),
-                team.getLevel().name(),
-                team.getLogoUrl(),
-                team.isActive(),
-                owner != null ? owner.getFullName() : null,
-                owner != null ? owner.getPhone() : null,
-                members
-        );
+
+        return TeamDtos.TeamDto.builder()
+                .id(team.getId())
+                .ownerUserId(team.getOwnerUserId())
+                .name(team.getName())
+                .district(team.getDistrict())
+                .level(team.getLevel().name())
+                .logoUrl(team.getLogoUrl())
+                .isActive(team.isActive())
+                .captainName(ownerOpt.map(User::getFullName).orElse(null))
+                .captainPhone(ownerOpt.map(User::getPhone).orElse(null))
+                .members(members)
+                .build();
     }
 }

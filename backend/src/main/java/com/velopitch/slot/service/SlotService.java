@@ -40,9 +40,9 @@ public class SlotService {
 
     @Transactional(readOnly = true)
     public List<SlotDtos.SlotDto> listSlots(UUID fieldId, LocalDate dateVn, PitchType pitchType, boolean onlyOpen) {
-        List<Field> fields = fieldId != null
-                ? fieldRepository.findById(fieldId).map(List::of).orElse(List.of())
-                : fieldRepository.findByActiveTrueOrderByCreatedAtDesc();
+        List<Field> fields = Optional.ofNullable(fieldId)
+                .map(id -> fieldRepository.findById(id).map(List::of).orElseGet(List::of))
+                .orElseGet(fieldRepository::findByActiveTrueOrderByCreatedAtDesc);
 
         if (fields.isEmpty()) return List.of();
 
@@ -58,18 +58,15 @@ public class SlotService {
 
         Map<UUID, Pitch> pitchById = pitches.stream()
                 .collect(Collectors.toMap(Pitch::getId, Function.identity()));
-        List<UUID> pitchIds = new ArrayList<>(pitchById.keySet());
+        List<UUID> pitchIds = List.copyOf(pitchById.keySet());
 
-        List<Slot> slots;
-        if (dateVn != null) {
-            Instant start = dateVn.atStartOfDay(VN_ZONE).toInstant();
-            Instant end = dateVn.plusDays(1).atStartOfDay(VN_ZONE).toInstant().minusMillis(1);
-            slots = slotRepository.findByPitchIdInAndStartAtBetweenOrderByStartAtAsc(pitchIds, start, end);
-        } else {
-            slots = slotRepository.findByPitchIdInOrderByStartAtAsc(pitchIds);
-        }
+        List<Slot> slots = Optional.ofNullable(dateVn)
+                .map(d -> slotRepository.findByPitchIdInAndStartAtBetweenOrderByStartAtAsc(
+                        pitchIds,
+                        d.atStartOfDay(VN_ZONE).toInstant(),
+                        d.plusDays(1).atStartOfDay(VN_ZONE).toInstant().minusMillis(1)))
+                .orElseGet(() -> slotRepository.findByPitchIdInOrderByStartAtAsc(pitchIds));
 
-        // Load lightweight match codes/labels for slots with matchId
         Map<UUID, MatchLabel> matchLabels = loadMatchLabels(
                 slots.stream().map(Slot::getMatchId).filter(Objects::nonNull).distinct().toList()
         );
@@ -77,10 +74,10 @@ public class SlotService {
         return slots.stream()
                 .filter(s -> !onlyOpen || s.getStatus() == SlotStatus.OPEN)
                 .map(s -> {
-                    Pitch p = pitchById.get(s.getPitchId());
-                    Field f = p != null ? fieldById.get(p.getFieldId()) : null;
-                    MatchLabel ml = s.getMatchId() != null ? matchLabels.get(s.getMatchId()) : null;
-                    return toDto(s, f, p, ml);
+                    Optional<Pitch> pitchOpt = Optional.ofNullable(pitchById.get(s.getPitchId()));
+                    Optional<Field> fieldOpt = pitchOpt.map(Pitch::getFieldId).map(fieldById::get);
+                    Optional<MatchLabel> labelOpt = Optional.ofNullable(s.getMatchId()).map(matchLabels::get);
+                    return toDto(s, fieldOpt, pitchOpt, labelOpt);
                 })
                 .toList();
     }
@@ -101,23 +98,23 @@ public class SlotService {
                 .filter(p -> p.getFieldId().equals(field.getId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy sân con thuộc cụm sân này."));
 
-        Slot slot = new Slot();
-        slot.setId(UUID.randomUUID());
-        slot.setPitchId(pitch.getId());
-        slot.setStartAt(req.startAt());
-        slot.setEndAt(req.endAt());
-        slot.setPrice(req.price());
-        slot.setStatus(SlotStatus.OPEN);
-        slot.setSource(SlotSource.MANUAL);
+        Slot slot = Slot.builder()
+                .id(UUID.randomUUID())
+                .pitchId(pitch.getId())
+                .startAt(req.startAt())
+                .endAt(req.endAt())
+                .price(req.price())
+                .status(SlotStatus.OPEN)
+                .source(SlotSource.MANUAL)
+                .build();
 
         try {
             slotRepository.saveAndFlush(slot);
         } catch (DataIntegrityViolationException ex) {
-            // PostgreSQL GiST exclusion constraint excl_slots_no_overlap prevents overlapping non-CLOSED slots
             throw new BusinessException(ErrorCode.SLOT_NOT_AVAILABLE, "Khung giờ này bị trùng với một slot khác trên cùng sân.");
         }
 
-        return toDto(slot, field, pitch, null);
+        return toDto(slot, Optional.of(field), Optional.of(pitch), Optional.empty());
     }
 
     @Transactional
@@ -144,7 +141,7 @@ public class SlotService {
         } catch (DataIntegrityViolationException ex) {
             throw new BusinessException(ErrorCode.SLOT_NOT_AVAILABLE, "Không thể mở lại slot vì trùng giờ với slot khác.");
         }
-        return toDto(slot, field, pitch, null);
+        return toDto(slot, Optional.of(field), Optional.of(pitch), Optional.empty());
     }
 
     private record MatchLabel(String code, String label) {}
@@ -162,34 +159,36 @@ public class SlotService {
         jdbcTemplate.query(sql, rs -> {
             UUID id = UUID.fromString(rs.getString("id"));
             String code = rs.getString("code");
-            String teamA = rs.getString("team_a_name");
-            String teamB = rs.getString("team_b_name");
-            String label = (teamA != null ? teamA : "Chủ sân đăng")
-                    + (teamB != null ? " vs " + teamB : " · Tìm đối")
-                    + " · " + code;
-            result.put(id, new MatchLabel(code, label));
+            String teamA = Optional.ofNullable(rs.getString("team_a_name")).orElse("Chủ sân đăng");
+            String teamBPart = Optional.ofNullable(rs.getString("team_b_name"))
+                    .map(name -> " vs " + name)
+                    .orElse(" · Tìm đối");
+            result.put(id, new MatchLabel(code, teamA + teamBPart + " · " + code));
         }, matchIds.toArray());
         return result;
     }
 
-    public SlotDtos.SlotDto toDto(Slot s, Field f, Pitch p, MatchLabel ml) {
-        return new SlotDtos.SlotDto(
-                s.getId(),
-                f != null ? f.getId() : null,
-                f != null ? f.getName() : null,
-                f != null ? f.getDistrict() : null,
-                s.getPitchId(),
-                p != null ? p.getName() : null,
-                p != null ? p.getPitchType().name() : null,
-                s.getStartAt(),
-                s.getEndAt(),
-                s.getPrice(),
-                s.getStatus().name(),
-                s.getMatchId(),
-                ml != null ? ml.code() : null,
-                ml != null ? ml.label() : null,
-                s.getSource().name(),
-                s.getSheetRowRef()
-        );
+    private SlotDtos.SlotDto toDto(Slot s,
+                                   Optional<Field> fieldOpt,
+                                   Optional<Pitch> pitchOpt,
+                                   Optional<MatchLabel> labelOpt) {
+        return SlotDtos.SlotDto.builder()
+                .id(s.getId())
+                .fieldId(fieldOpt.map(Field::getId).orElse(null))
+                .fieldName(fieldOpt.map(Field::getName).orElse(null))
+                .district(fieldOpt.map(Field::getDistrict).orElse(null))
+                .pitchId(s.getPitchId())
+                .pitchName(pitchOpt.map(Pitch::getName).orElse(null))
+                .pitchType(pitchOpt.map(p -> p.getPitchType().name()).orElse(null))
+                .startAt(s.getStartAt())
+                .endAt(s.getEndAt())
+                .price(s.getPrice())
+                .status(s.getStatus().name())
+                .matchId(s.getMatchId())
+                .matchCode(labelOpt.map(MatchLabel::code).orElse(null))
+                .matchLabel(labelOpt.map(MatchLabel::label).orElse(null))
+                .source(s.getSource().name())
+                .sheetRowRef(s.getSheetRowRef())
+                .build();
     }
 }

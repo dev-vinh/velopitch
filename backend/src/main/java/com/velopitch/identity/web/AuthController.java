@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -41,15 +42,14 @@ public class AuthController {
     public AuthDtos.AuthResponse login(@Valid @RequestBody AuthDtos.LoginRequest request,
                                        HttpServletRequest httpReq,
                                        HttpServletResponse httpRes) {
-        String ip = extractClientIp(httpReq);
-        AuthDtos.AuthResult result = authService.login(request, ip, httpReq.getHeader(HttpHeaders.USER_AGENT));
+        AuthDtos.AuthResult result = authService.login(request, extractClientIp(httpReq), httpReq.getHeader(HttpHeaders.USER_AGENT));
         writeRefreshCookie(httpRes, result.rawRefreshToken(), Duration.ofDays(jwtProperties.getRefreshTtlDays()));
         return result.response();
     }
 
     @PostMapping("/auth/refresh")
     public AuthDtos.AuthResponse refresh(HttpServletRequest httpReq, HttpServletResponse httpRes) {
-        String rawRefresh = readRefreshCookie(httpReq);
+        String rawRefresh = readRefreshCookie(httpReq).orElse(null);
         AuthDtos.AuthResult result = authService.refresh(rawRefresh, httpReq.getHeader(HttpHeaders.USER_AGENT));
         writeRefreshCookie(httpRes, result.rawRefreshToken(), Duration.ofDays(jwtProperties.getRefreshTtlDays()));
         return result.response();
@@ -58,8 +58,7 @@ public class AuthController {
     @PostMapping("/auth/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(HttpServletRequest httpReq, HttpServletResponse httpRes) {
-        String rawRefresh = readRefreshCookie(httpReq);
-        authService.logout(rawRefresh);
+        readRefreshCookie(httpReq).ifPresent(authService::logout);
         writeRefreshCookie(httpRes, "", Duration.ZERO);
     }
 
@@ -85,21 +84,19 @@ public class AuthController {
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 
-    private String readRefreshCookie(HttpServletRequest request) {
-        Cookie[] cookies = request.getCookies();
-        if (cookies == null) return null;
-        return Arrays.stream(cookies)
+    private Optional<String> readRefreshCookie(HttpServletRequest request) {
+        return Optional.ofNullable(request.getCookies())
+                .stream()
+                .flatMap(Arrays::stream)
                 .filter(c -> REFRESH_COOKIE_NAME.equals(c.getName()))
                 .map(Cookie::getValue)
-                .findFirst()
-                .orElse(null);
+                .findFirst();
     }
 
     private String extractClientIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isBlank()) {
-            return xff.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        return Optional.ofNullable(request.getHeader("X-Forwarded-For"))
+                .filter(s -> !s.isBlank())
+                .map(xff -> xff.split(",")[0].trim())
+                .orElseGet(request::getRemoteAddr);
     }
 }

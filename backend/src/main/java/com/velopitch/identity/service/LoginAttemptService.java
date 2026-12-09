@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -48,19 +49,16 @@ public class LoginAttemptService {
         String key = buildKey(email, ip);
         Duration ttl = Duration.ofMinutes(appProperties.getSecurity().getLoginLockMinutes());
         try {
-            Long count = redisTemplate.opsForValue().increment(key);
-            if (count != null && count == 1L) {
-                redisTemplate.expire(key, ttl);
-            }
+            Optional.ofNullable(redisTemplate.opsForValue().increment(key))
+                    .filter(count -> count == 1L)
+                    .ifPresent(count -> redisTemplate.expire(key, ttl));
         } catch (Exception ex) {
             log.debug("Redis unavailable for login attempt tracking, using local fallback: {}", ex.getMessage());
             Instant now = Instant.now();
-            fallbackAttempts.compute(key, (k, existing) -> {
-                if (existing == null || existing.expiresAt().isBefore(now)) {
-                    return new LocalAttempt(1, now.plus(ttl));
-                }
-                return new LocalAttempt(existing.count() + 1, existing.expiresAt());
-            });
+            fallbackAttempts.compute(key, (k, existing) -> Optional.ofNullable(existing)
+                    .filter(e -> !e.expiresAt().isBefore(now))
+                    .map(e -> new LocalAttempt(e.count() + 1, e.expiresAt()))
+                    .orElseGet(() -> new LocalAttempt(1, now.plus(ttl))));
         }
     }
 
@@ -76,21 +74,27 @@ public class LoginAttemptService {
 
     private int readAttempts(String key) {
         try {
-            String raw = redisTemplate.opsForValue().get(key);
-            return raw == null ? 0 : Integer.parseInt(raw);
+            return Optional.ofNullable(redisTemplate.opsForValue().get(key))
+                    .map(Integer::parseInt)
+                    .orElse(0);
         } catch (Exception ex) {
-            LocalAttempt local = fallbackAttempts.get(key);
-            if (local == null || local.expiresAt().isBefore(Instant.now())) {
-                fallbackAttempts.remove(key);
-                return 0;
-            }
-            return local.count();
+            return Optional.ofNullable(fallbackAttempts.get(key))
+                    .filter(local -> !local.expiresAt().isBefore(Instant.now()))
+                    .map(LocalAttempt::count)
+                    .orElseGet(() -> {
+                        fallbackAttempts.remove(key);
+                        return 0;
+                    });
         }
     }
 
     private String buildKey(String email, String ip) {
-        String normalizedEmail = email == null ? "unknown" : email.trim().toLowerCase();
-        String normalizedIp = ip == null ? "unknown" : ip.trim();
+        String normalizedEmail = Optional.ofNullable(email)
+                .map(e -> e.trim().toLowerCase())
+                .orElse("unknown");
+        String normalizedIp = Optional.ofNullable(ip)
+                .map(String::trim)
+                .orElse("unknown");
         return KEY_PREFIX + normalizedEmail + ":" + normalizedIp;
     }
 }
