@@ -49,3 +49,17 @@ app:
     access-ttl-minutes: 15
     refresh-ttl-days: 7
     cookie-secure: false
+  security:
+    token-enc-key: ${TOKEN_ENC_KEY:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+    login-max-attempts: 5
+    login-lock-minutes: 15
+  payment:
+    provider: ${PAYMENT_GATEWAY_PROVIDER:payos}
+    payos-client-id: ${PAYOS_CLIENT_ID:}
+    payos-api-key: ${PAYOS_API_KEY:}
+    payos-checksum-key: ${PAYOS_CHECKSUM_KEY:dev_payos_checksum_key_32_chars_minimum}
+    payos-base-url: ${PAYOS_BASE_URL:https://api-merchant.payos.vn}
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
+    client-secret: ${GOOGLE_CLIENT_SECRET:}
+    redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:8080/api/v1/owner/sheet/callback}
