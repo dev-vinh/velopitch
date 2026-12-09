@@ -14,11 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 
-/**
- * PayOS v2 payment gateway adapter.
- * Calls PayOS live API when PAYOS_CLIENT_ID & PAYOS_API_KEY are configured;
- * generates deterministic VietQR payload locally in dev/test environments.
- */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -34,11 +29,11 @@ public class PayOsPaymentGateway implements PaymentGateway {
 
     @Override
     public CreateQrResult createQrPayment(CreateQrRequest req) {
-        String clientId = appProperties.getPayment().getPayosClientId();
-        String apiKey = appProperties.getPayment().getPayosApiKey();
         String orderCodeStr = String.valueOf(req.numericOrderCode());
+        Optional<String> clientIdOpt = Optional.ofNullable(appProperties.getPayment().getPayosClientId()).filter(s -> !s.isBlank());
+        Optional<String> apiKeyOpt = Optional.ofNullable(appProperties.getPayment().getPayosApiKey()).filter(s -> !s.isBlank());
 
-        if (clientId != null && !clientId.isBlank() && apiKey != null && !apiKey.isBlank()) {
+        if (clientIdOpt.isPresent() && apiKeyOpt.isPresent()) {
             try {
                 Map<String, Object> signFields = new LinkedHashMap<>();
                 signFields.put("amount", req.amount());
@@ -51,37 +46,40 @@ public class PayOsPaymentGateway implements PaymentGateway {
                 body.put("expiredAt", req.expiresAt().getEpochSecond());
                 body.put("signature", signData(signFields));
 
-                JsonNode res = webClient.post()
-                        .uri(appProperties.getPayment().getPayosBaseUrl() + "/v2/payment-requests")
-                        .header("x-client-id", clientId)
-                        .header("x-api-key", apiKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .bodyValue(body)
-                        .retrieve()
-                        .bodyToMono(JsonNode.class)
-                        .block();
+                Optional<JsonNode> okData = Optional.ofNullable(webClient.post()
+                                .uri(appProperties.getPayment().getPayosBaseUrl() + "/v2/payment-requests")
+                                .header("x-client-id", clientIdOpt.get())
+                                .header("x-api-key", apiKeyOpt.get())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .bodyValue(body)
+                                .retrieve()
+                                .bodyToMono(JsonNode.class)
+                                .block())
+                        .filter(res -> "00".equals(res.path("code").asText()))
+                        .map(res -> res.path("data"));
 
-                if (res != null && "00".equals(res.path("code").asText())) {
-                    JsonNode data = res.path("data");
-                    return new CreateQrResult(
-                            orderCodeStr,
-                            data.path("qrCode").asText(),
-                            data.path("checkoutUrl").asText()
-                    );
+                if (okData.isPresent()) {
+                    JsonNode data = okData.get();
+                    return CreateQrResult.builder()
+                            .gatewayOrderCode(orderCodeStr)
+                            .qrPayload(data.path("qrCode").asText())
+                            .checkoutUrl(data.path("checkoutUrl").asText())
+                            .build();
                 }
-                log.warn("PayOS API returned non-00 code: {}", res);
             } catch (Exception ex) {
                 log.warn("PayOS API call failed, falling back to local VietQR payload: {}", ex.getMessage());
             }
         }
 
-        // Deterministic EMVCo-style VietQR payload for local dev & automated tests
         String qrPayload = "00020101021238570010A000000727012700069704220113VELOPITCH"
                 + "5303704540" + req.amount()
                 + "5802VN62" + String.format("%02d", Math.min(99, req.description().length())) + req.description()
                 + "6304" + orderCodeStr.substring(Math.max(0, orderCodeStr.length() - 4));
-        String checkoutUrl = appProperties.getBaseUrl() + "/payos-checkout/" + orderCodeStr;
-        return new CreateQrResult(orderCodeStr, qrPayload, checkoutUrl);
+        return CreateQrResult.builder()
+                .gatewayOrderCode(orderCodeStr)
+                .qrPayload(qrPayload)
+                .checkoutUrl(appProperties.getBaseUrl() + "/payos-checkout/" + orderCodeStr)
+                .build();
     }
 
     @Override
@@ -96,9 +94,6 @@ public class PayOsPaymentGateway implements PaymentGateway {
         );
     }
 
-    /**
-     * PayOS canonical HMAC-SHA256 signature: sort keys alphabetically, format key=value joined by '&'.
-     */
     @Override
     public String signData(Map<String, Object> data) {
         TreeMap<String, Object> sorted = new TreeMap<>(data);
@@ -107,8 +102,10 @@ public class PayOsPaymentGateway implements PaymentGateway {
         for (Map.Entry<String, Object> entry : sorted.entrySet()) {
             if (!first) sb.append('&');
             first = false;
-            Object val = entry.getValue();
-            String strVal = (val == null || "null".equals(val) || "undefined".equals(val)) ? "" : String.valueOf(val);
+            String strVal = Optional.ofNullable(entry.getValue())
+                    .map(String::valueOf)
+                    .filter(s -> !"null".equals(s) && !"undefined".equals(s))
+                    .orElse("");
             sb.append(entry.getKey()).append('=').append(strVal);
         }
         return hmacSha256Hex(sb.toString(), appProperties.getPayment().getPayosChecksumKey());

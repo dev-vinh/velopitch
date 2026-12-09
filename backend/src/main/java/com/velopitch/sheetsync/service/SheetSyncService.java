@@ -68,8 +68,7 @@ public class SheetSyncService {
 
     public SheetSyncDtos.OAuthUrlResponse buildOAuthUrl(UUID ownerUserId, UUID fieldId) {
         fieldService.ensureOwnerApproved(ownerUserId);
-        String statePayload = ownerUserId + ":" + (fieldId != null ? fieldId : "");
-        String encryptedState = cryptoService.encrypt(statePayload);
+        String statePayload = ownerUserId + ":" + Optional.ofNullable(fieldId).map(UUID::toString).orElse("");
         String url = UriComponentsBuilder.fromUriString("https://accounts.google.com/o/oauth2/v2/auth")
                 .queryParam("client_id", appProperties.getGoogle().getClientId())
                 .queryParam("redirect_uri", appProperties.getGoogle().getRedirectUri())
@@ -77,43 +76,44 @@ public class SheetSyncService {
                 .queryParam("scope", "https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/userinfo.email")
                 .queryParam("access_type", "offline")
                 .queryParam("prompt", "consent")
-                .queryParam("state", encryptedState)
+                .queryParam("state", cryptoService.encrypt(statePayload))
                 .toUriString();
         return new SheetSyncDtos.OAuthUrlResponse(url);
     }
 
     @Transactional
     public SheetSyncDtos.SheetConnectionDto handleOAuthCallback(String code, String state) {
-        String decrypted = cryptoService.decrypt(state);
-        String[] parts = decrypted.split(":", -1);
+        String[] parts = cryptoService.decrypt(state).split(":", -1);
         UUID ownerUserId = UUID.fromString(parts[0]);
-        UUID fieldId = parts.length > 1 && !parts[1].isBlank()
-                ? UUID.fromString(parts[1])
-                : fieldRepository.findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId).stream()
-                .findFirst().map(Field::getId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Chủ sân chưa khai báo cụm sân."));
+        UUID fieldId = Optional.of(parts)
+                .filter(p -> p.length > 1 && !p[1].isBlank())
+                .map(p -> UUID.fromString(p[1]))
+                .orElseGet(() -> resolveDefaultFieldId(ownerUserId));
 
         String accessToken = "dev-google-access-" + UUID.randomUUID();
         String refreshToken = "dev-google-refresh-" + UUID.randomUUID();
-        String googleEmail = "owner@gmail.com";
         Instant expiresAt = Instant.now().plusSeconds(3600);
 
-        if (appProperties.getGoogle().getClientId() != null && !appProperties.getGoogle().getClientId().isBlank()) {
+        Optional<String> clientIdOpt = Optional.ofNullable(appProperties.getGoogle().getClientId()).filter(s -> !s.isBlank());
+        if (clientIdOpt.isPresent()) {
             MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
             form.add("code", code);
-            form.add("client_id", appProperties.getGoogle().getClientId());
+            form.add("client_id", clientIdOpt.get());
             form.add("client_secret", appProperties.getGoogle().getClientSecret());
             form.add("redirect_uri", appProperties.getGoogle().getRedirectUri());
             form.add("grant_type", "authorization_code");
 
-            JsonNode tokenJson = webClient.post()
-                    .uri("https://oauth2.googleapis.com/token")
-                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                    .body(BodyInserters.fromFormData(form))
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            if (tokenJson != null && tokenJson.has("access_token")) {
+            Optional<JsonNode> tokenOpt = Optional.ofNullable(webClient.post()
+                            .uri("https://oauth2.googleapis.com/token")
+                            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .body(BodyInserters.fromFormData(form))
+                            .retrieve()
+                            .bodyToMono(JsonNode.class)
+                            .block())
+                    .filter(j -> j.has("access_token"));
+
+            if (tokenOpt.isPresent()) {
+                JsonNode tokenJson = tokenOpt.get();
                 accessToken = tokenJson.get("access_token").asText();
                 if (tokenJson.has("refresh_token")) {
                     refreshToken = tokenJson.get("refresh_token").asText();
@@ -122,19 +122,19 @@ public class SheetSyncService {
             }
         }
 
-        SheetConnection conn = connectionRepository.findByFieldId(fieldId).orElseGet(() -> {
-            SheetConnection c = new SheetConnection();
-            c.setId(UUID.randomUUID());
-            c.setOwnerUserId(ownerUserId);
-            c.setFieldId(fieldId);
-            c.setSpreadsheetId("PENDING_SHEET_ID");
-            c.setTabName("LichSan");
-            return c;
-        });
+        SheetConnection conn = connectionRepository.findByFieldId(fieldId)
+                .orElseGet(() -> SheetConnection.builder()
+                        .id(UUID.randomUUID())
+                        .ownerUserId(ownerUserId)
+                        .fieldId(fieldId)
+                        .spreadsheetId("PENDING_SHEET_ID")
+                        .tabName("LichSan")
+                        .build());
+
         conn.setAccessTokenEnc(cryptoService.encrypt(accessToken));
         conn.setRefreshTokenEnc(cryptoService.encrypt(refreshToken));
         conn.setTokenExpiresAt(expiresAt);
-        conn.setGoogleEmail(googleEmail);
+        conn.setGoogleEmail("owner@gmail.com");
         conn.setStatus("ACTIVE");
         conn.setLastError(null);
         connectionRepository.save(conn);
@@ -144,34 +144,28 @@ public class SheetSyncService {
 
     @Transactional(readOnly = true)
     public SheetSyncDtos.SheetConnectionDto getConnection(UUID ownerUserId) {
-        SheetConnection conn = connectionRepository.findFirstByOwnerUserIdOrderByCreatedAtDesc(ownerUserId)
+        return connectionRepository.findFirstByOwnerUserIdOrderByCreatedAtDesc(ownerUserId)
+                .map(this::toDto)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Chưa cấu hình kết nối Google Sheet."));
-        return toDto(conn);
     }
 
     @Transactional
     public SheetSyncDtos.SheetConnectionDto saveConnection(UUID ownerUserId, SheetSyncDtos.UpdateSheetRequest req) {
         fieldService.ensureOwnerApproved(ownerUserId);
-        UUID fieldId = req.fieldId() != null
-                ? req.fieldId()
-                : fieldRepository.findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId).stream()
-                .findFirst().map(Field::getId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Chưa có cụm sân."));
+        UUID fieldId = Optional.ofNullable(req.fieldId()).orElseGet(() -> resolveDefaultFieldId(ownerUserId));
 
-        String spreadsheetId = extractSpreadsheetId(req.spreadsheetUrl());
-        SheetConnection conn = connectionRepository.findByFieldId(fieldId).orElseGet(() -> {
-            SheetConnection c = new SheetConnection();
-            c.setId(UUID.randomUUID());
-            c.setOwnerUserId(ownerUserId);
-            c.setFieldId(fieldId);
-            c.setAccessTokenEnc(cryptoService.encrypt("pending-oauth-access"));
-            c.setRefreshTokenEnc(cryptoService.encrypt("pending-oauth-refresh"));
-            return c;
-        });
+        SheetConnection conn = connectionRepository.findByFieldId(fieldId)
+                .orElseGet(() -> SheetConnection.builder()
+                        .id(UUID.randomUUID())
+                        .ownerUserId(ownerUserId)
+                        .fieldId(fieldId)
+                        .accessTokenEnc(cryptoService.encrypt("pending-oauth-access"))
+                        .refreshTokenEnc(cryptoService.encrypt("pending-oauth-refresh"))
+                        .build());
         if (!conn.getOwnerUserId().equals(ownerUserId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-        conn.setSpreadsheetId(spreadsheetId);
+        conn.setSpreadsheetId(extractSpreadsheetId(req.spreadsheetUrl()));
         conn.setTabName(req.tabName().trim());
         conn.setStatus("ACTIVE");
         conn.setLastError(null);
@@ -183,8 +177,7 @@ public class SheetSyncService {
     public SheetSyncDtos.SheetConnectionDto pullNow(UUID ownerUserId) {
         SheetConnection conn = connectionRepository.findFirstByOwnerUserIdOrderByCreatedAtDesc(ownerUserId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Chưa kết nối Google Sheet."));
-        List<List<String>> rows = fetchRowsFromGoogleSheets(conn);
-        processSheetRows(conn, rows);
+        processSheetRows(conn, fetchRowsFromGoogleSheets(conn));
         return toDto(conn);
     }
 
@@ -211,36 +204,15 @@ public class SheetSyncService {
         }
     }
 
-    /**
-     * Core 1-way Google Sheet processor:
-     * 1. Validates 10-column template header row.
-     * 2. Hashes columns A–F (Ngay|GioBatDau|GioKetThuc|TenSanCon|LoaiSan|GiaSan) to skip unchanged rows.
-     * 3. Validates date/time/pitch/price/status per row and logs exact 1-based row errors.
-     * 4. Upserts OPEN/CLOSED slots without disturbing HELD or CONFIRMED matches.
-     */
     @Transactional
     public SheetSyncLog processSheetRows(SheetConnection conn, List<List<String>> rows) {
         List<SheetSyncDtos.RowErrorDto> errors = new ArrayList<>();
         int rowsOk = 0;
 
         if (rows == null || rows.isEmpty()) {
-            errors.add(new SheetSyncDtos.RowErrorDto(1, "Header", "Trang tính trống, thiếu dòng tiêu đề 10 cột mẫu."));
+            errors.add(rowError(1, "Header", "Trang tính trống, thiếu dòng tiêu đề 10 cột mẫu."));
         } else {
-            // Validate 10-column header template on Row 1
-            List<String> header = rows.get(0);
-            if (header.size() < 10) {
-                errors.add(new SheetSyncDtos.RowErrorDto(
-                        1, "Header", "Template không đúng chuẩn 10 cột (hiện có " + header.size() + " cột)."));
-            } else {
-                for (int c = 0; c < 10; c++) {
-                    String actual = header.get(c) == null ? "" : header.get(c).trim();
-                    String expected = EXPECTED_HEADERS.get(c);
-                    if (!actual.equalsIgnoreCase(expected)) {
-                        errors.add(new SheetSyncDtos.RowErrorDto(
-                                1, expected, "Cột " + (c + 1) + " phải là \"" + expected + "\" (nhận được \"" + actual + "\")."));
-                    }
-                }
-            }
+            validateHeader(rows.get(0), errors);
 
             if (errors.isEmpty()) {
                 Map<String, Pitch> pitchByNameLower = pitchRepository.findByFieldIdOrderByNameAsc(conn.getFieldId())
@@ -248,235 +220,280 @@ public class SheetSyncService {
                         .collect(Collectors.toMap(p -> p.getName().trim().toLowerCase(), p -> p, (a, b) -> a));
 
                 for (int i = 1; i < rows.size(); i++) {
-                    int rowNumber = i + 1; // 1-based spreadsheet row number
+                    int rowNumber = i + 1;
                     List<String> row = rows.get(i);
                     if (row == null || row.stream().allMatch(cell -> cell == null || cell.isBlank())) {
                         continue;
                     }
-
-                    String colDate = cell(row, 0);
-                    String colStart = cell(row, 1);
-                    String colEnd = cell(row, 2);
-                    String colPitch = cell(row, 3);
-                    String colType = cell(row, 4);
-                    String colPrice = cell(row, 5);
-                    String colStatus = cell(row, 6);
-
-                    // Compute SHA-256 hash of columns A–F (index 0..5)
-                    String afConcat = String.join("|", colDate, colStart, colEnd, colPitch, colType, colPrice);
-                    String rowHash = AuthService.sha256Hex(afConcat);
-                    String sheetRowRef = conn.getTabName() + "!A" + rowNumber;
-
-                    // Validate date (dd/MM/yyyy)
-                    LocalDate date;
-                    try {
-                        date = LocalDate.parse(colDate, DATE_VN);
-                    } catch (DateTimeParseException ex) {
-                        errors.add(new SheetSyncDtos.RowErrorDto(rowNumber, "Ngay",
-                                "Ngày \"" + colDate + "\" không đúng định dạng dd/MM/yyyy."));
-                        continue;
-                    }
-
-                    // Validate start/end time (HH:mm)
-                    LocalTime startTime;
-                    LocalTime endTime;
-                    try {
-                        startTime = LocalTime.parse(colStart, TIME_24);
-                    } catch (DateTimeParseException ex) {
-                        errors.add(new SheetSyncDtos.RowErrorDto(rowNumber, "GioBatDau",
-                                "Giờ bắt đầu \"" + colStart + "\" không đúng định dạng HH:mm."));
-                        continue;
-                    }
-                    try {
-                        endTime = LocalTime.parse(colEnd, TIME_24);
-                    } catch (DateTimeParseException ex) {
-                        errors.add(new SheetSyncDtos.RowErrorDto(rowNumber, "GioKetThuc",
-                                "Giờ kết thúc \"" + colEnd + "\" không đúng định dạng HH:mm."));
-                        continue;
-                    }
-                    if (!endTime.isAfter(startTime)) {
-                        errors.add(new SheetSyncDtos.RowErrorDto(rowNumber, "GioKetThuc",
-                                "Giờ kết thúc phải sau giờ bắt đầu (" + colStart + " – " + colEnd + ")."));
-                        continue;
-                    }
-
-                    // Validate pitch exists in this field
-                    Pitch pitch = pitchByNameLower.get(colPitch.toLowerCase());
-                    if (pitch == null) {
-                        errors.add(new SheetSyncDtos.RowErrorDto(rowNumber, "TenSanCon",
-                                "Tên sân con \"" + colPitch + "\" chưa được khai báo trong cụm sân."));
-                        continue;
-                    }
-
-                    // Validate price > 0
-                    long price;
-                    try {
-                        String digitsOnly = colPrice.replace(".", "").replace(",", "").replace("đ", "").trim();
-                        price = Long.parseLong(digitsOnly);
-                        if (price <= 0) throw new NumberFormatException("<=0");
-                    } catch (NumberFormatException ex) {
-                        errors.add(new SheetSyncDtos.RowErrorDto(rowNumber, "GiaSan",
-                                "Giá sân \"" + colPrice + "\" không hợp lệ (phải > 0)."));
-                        continue;
-                    }
-
-                    SlotStatus targetStatus = parseSheetStatus(colStatus);
-                    Instant startAt = date.atTime(startTime).atZone(SlotService.VN_ZONE).toInstant();
-                    Instant endAt = date.atTime(endTime).atZone(SlotService.VN_ZONE).toInstant();
-
-                    // Check existing slot by pitch+time or rowRef
-                    Optional<Slot> existingOpt = slotRepository.findByPitchIdAndStartAtAndEndAt(
-                            pitch.getId(), startAt, endAt);
-                    if (existingOpt.isPresent()) {
-                        Slot existing = existingOpt.get();
-                        // Skip unchanged A–F hash when status also matches
-                        if (rowHash.equals(existing.getRowHash()) && existing.getStatus() == targetStatus) {
-                            rowsOk++;
-                            continue;
-                        }
-                        // Never overwrite HELD or CONFIRMED slots from sheet pull!
-                        if (existing.getStatus() == SlotStatus.HELD || existing.getStatus() == SlotStatus.CONFIRMED) {
-                            rowsOk++;
-                            continue;
-                        }
-                        existing.setPrice(price);
-                        existing.setStatus(targetStatus);
-                        existing.setRowHash(rowHash);
-                        existing.setSheetRowRef(sheetRowRef);
-                        existing.setSource(SlotSource.SHEET);
-                        slotRepository.save(existing);
+                    if (processDataRow(conn, rowNumber, row, pitchByNameLower, errors)) {
                         rowsOk++;
-                    } else {
-                        Slot slot = new Slot();
-                        slot.setId(UUID.randomUUID());
-                        slot.setPitchId(pitch.getId());
-                        slot.setStartAt(startAt);
-                        slot.setEndAt(endAt);
-                        slot.setPrice(price);
-                        slot.setStatus(targetStatus);
-                        slot.setSource(SlotSource.SHEET);
-                        slot.setSheetRowRef(sheetRowRef);
-                        slot.setRowHash(rowHash);
-                        try {
-                            slotRepository.saveAndFlush(slot);
-                            rowsOk++;
-                        } catch (DataIntegrityViolationException ex) {
-                            errors.add(new SheetSyncDtos.RowErrorDto(rowNumber, "GioBatDau",
-                                    "Khung giờ bị chồng lấp với slot đã tồn tại trên " + pitch.getName() + "."));
-                        }
                     }
                 }
             }
         }
 
-        SheetSyncLog syncLog = new SheetSyncLog();
-        syncLog.setId(UUID.randomUUID());
-        syncLog.setConnectionId(conn.getId());
-        syncLog.setDirection("PULL");
-        syncLog.setRowsOk(rowsOk);
-        syncLog.setRowsError(errors.size());
-        Map<String, Object> detail = new HashMap<>();
-        detail.put("errors", errors.stream().map(e -> Map.of(
+        Map<String, Object> detail = Map.of("errors", errors.stream().map(e -> Map.of(
                 "rowNumber", e.rowNumber(),
-                "column", e.column() != null ? e.column() : "",
+                "column", Optional.ofNullable(e.column()).orElse(""),
                 "message", e.message()
         )).toList());
-        syncLog.setDetail(detail);
-        syncLog.setAt(Instant.now());
-        syncLogRepository.save(syncLog);
+
+        SheetSyncLog syncLog = syncLogRepository.save(SheetSyncLog.builder()
+                .id(UUID.randomUUID())
+                .connectionId(conn.getId())
+                .direction("PULL")
+                .rowsOk(rowsOk)
+                .rowsError(errors.size())
+                .detail(detail)
+                .at(Instant.now())
+                .build());
 
         conn.setLastPullAt(syncLog.getAt());
-        conn.setLastError(errors.isEmpty() ? null : errors.get(0).message());
+        conn.setLastError(errors.stream().findFirst().map(SheetSyncDtos.RowErrorDto::message).orElse(null));
         connectionRepository.save(conn);
         return syncLog;
     }
 
+    private void validateHeader(List<String> header, List<SheetSyncDtos.RowErrorDto> errors) {
+        if (header.size() < 10) {
+            errors.add(rowError(1, "Header", "Template không đúng chuẩn 10 cột (hiện có " + header.size() + " cột)."));
+            return;
+        }
+        for (int c = 0; c < 10; c++) {
+            String actual = Optional.ofNullable(header.get(c)).map(String::trim).orElse("");
+            String expected = EXPECTED_HEADERS.get(c);
+            if (!actual.equalsIgnoreCase(expected)) {
+                errors.add(rowError(1, expected,
+                        "Cột " + (c + 1) + " phải là \"" + expected + "\" (nhận được \"" + actual + "\")."));
+            }
+        }
+    }
+
+    private boolean processDataRow(SheetConnection conn,
+                                   int rowNumber,
+                                   List<String> row,
+                                   Map<String, Pitch> pitchByNameLower,
+                                   List<SheetSyncDtos.RowErrorDto> errors) {
+        String colDate = cell(row, 0);
+        String colStart = cell(row, 1);
+        String colEnd = cell(row, 2);
+        String colPitch = cell(row, 3);
+        String colType = cell(row, 4);
+        String colPrice = cell(row, 5);
+        String colStatus = cell(row, 6);
+
+        String rowHash = AuthService.sha256Hex(String.join("|", colDate, colStart, colEnd, colPitch, colType, colPrice));
+        String sheetRowRef = conn.getTabName() + "!A" + rowNumber;
+
+        Optional<LocalDate> dateOpt = parseDate(colDate);
+        if (dateOpt.isEmpty()) {
+            errors.add(rowError(rowNumber, "Ngay", "Ngày \"" + colDate + "\" không đúng định dạng dd/MM/yyyy."));
+            return false;
+        }
+
+        Optional<LocalTime> startOpt = parseTime(colStart);
+        if (startOpt.isEmpty()) {
+            errors.add(rowError(rowNumber, "GioBatDau", "Giờ bắt đầu \"" + colStart + "\" không đúng định dạng HH:mm."));
+            return false;
+        }
+
+        Optional<LocalTime> endOpt = parseTime(colEnd);
+        if (endOpt.isEmpty()) {
+            errors.add(rowError(rowNumber, "GioKetThuc", "Giờ kết thúc \"" + colEnd + "\" không đúng định dạng HH:mm."));
+            return false;
+        }
+
+        if (!endOpt.get().isAfter(startOpt.get())) {
+            errors.add(rowError(rowNumber, "GioKetThuc",
+                    "Giờ kết thúc phải sau giờ bắt đầu (" + colStart + " – " + colEnd + ")."));
+            return false;
+        }
+
+        Optional<Pitch> pitchOpt = Optional.ofNullable(pitchByNameLower.get(colPitch.toLowerCase()));
+        if (pitchOpt.isEmpty()) {
+            errors.add(rowError(rowNumber, "TenSanCon",
+                    "Tên sân con \"" + colPitch + "\" chưa được khai báo trong cụm sân."));
+            return false;
+        }
+
+        Optional<Long> priceOpt = parsePrice(colPrice);
+        if (priceOpt.isEmpty()) {
+            errors.add(rowError(rowNumber, "GiaSan", "Giá sân \"" + colPrice + "\" không hợp lệ (phải > 0)."));
+            return false;
+        }
+
+        Pitch pitch = pitchOpt.get();
+        long price = priceOpt.get();
+        SlotStatus targetStatus = parseSheetStatus(colStatus);
+        Instant startAt = dateOpt.get().atTime(startOpt.get()).atZone(SlotService.VN_ZONE).toInstant();
+        Instant endAt = dateOpt.get().atTime(endOpt.get()).atZone(SlotService.VN_ZONE).toInstant();
+
+        Optional<Slot> existingOpt = slotRepository.findByPitchIdAndStartAtAndEndAt(pitch.getId(), startAt, endAt);
+        if (existingOpt.isPresent()) {
+            Slot existing = existingOpt.get();
+            boolean unchanged = rowHash.equals(existing.getRowHash()) && existing.getStatus() == targetStatus;
+            boolean protectedStatus = existing.getStatus() == SlotStatus.HELD || existing.getStatus() == SlotStatus.CONFIRMED;
+            if (!unchanged && !protectedStatus) {
+                existing.setPrice(price);
+                existing.setStatus(targetStatus);
+                existing.setRowHash(rowHash);
+                existing.setSheetRowRef(sheetRowRef);
+                existing.setSource(SlotSource.SHEET);
+                slotRepository.save(existing);
+            }
+            return true;
+        }
+
+        try {
+            slotRepository.saveAndFlush(Slot.builder()
+                    .id(UUID.randomUUID())
+                    .pitchId(pitch.getId())
+                    .startAt(startAt)
+                    .endAt(endAt)
+                    .price(price)
+                    .status(targetStatus)
+                    .source(SlotSource.SHEET)
+                    .sheetRowRef(sheetRowRef)
+                    .rowHash(rowHash)
+                    .build());
+            return true;
+        } catch (DataIntegrityViolationException ex) {
+            errors.add(rowError(rowNumber, "GioBatDau",
+                    "Khung giờ bị chồng lấp với slot đã tồn tại trên " + pitch.getName() + "."));
+            return false;
+        }
+    }
+
+    private UUID resolveDefaultFieldId(UUID ownerUserId) {
+        return fieldRepository.findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId).stream()
+                .findFirst()
+                .map(Field::getId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Chủ sân chưa khai báo cụm sân."));
+    }
+
     private List<List<String>> fetchRowsFromGoogleSheets(SheetConnection conn) {
-        if (conn.getSpreadsheetId() == null || conn.getSpreadsheetId().equals("PENDING_SHEET_ID")
-                || appProperties.getGoogle().getClientId() == null || appProperties.getGoogle().getClientId().isBlank()) {
-            // Return valid header-only sheet when running locally without live Google credentials
+        boolean configured = Optional.ofNullable(appProperties.getGoogle().getClientId()).filter(s -> !s.isBlank()).isPresent()
+                && Optional.ofNullable(conn.getSpreadsheetId()).filter(id -> !"PENDING_SHEET_ID".equals(id)).isPresent();
+        if (!configured) {
             return List.of(EXPECTED_HEADERS);
         }
         String accessToken = cryptoService.decrypt(conn.getAccessTokenEnc());
         String range = conn.getTabName() + "!A1:J1000";
-        JsonNode json = webClient.get()
-                .uri("https://sheets.googleapis.com/v4/spreadsheets/{id}/values/{range}",
-                        conn.getSpreadsheetId(), range)
-                .headers(h -> h.setBearerAuth(accessToken))
-                .retrieve()
-                .bodyToMono(JsonNode.class)
-                .block();
-        if (json == null || !json.has("values")) {
-            return List.of();
+        return Optional.ofNullable(webClient.get()
+                        .uri("https://sheets.googleapis.com/v4/spreadsheets/{id}/values/{range}",
+                                conn.getSpreadsheetId(), range)
+                        .headers(h -> h.setBearerAuth(accessToken))
+                        .retrieve()
+                        .bodyToMono(JsonNode.class)
+                        .block())
+                .filter(json -> json.has("values"))
+                .map(json -> {
+                    List<List<String>> out = new ArrayList<>();
+                    for (JsonNode rowNode : json.get("values")) {
+                        List<String> row = new ArrayList<>();
+                        for (JsonNode cellNode : rowNode) {
+                            row.add(cellNode.asText(""));
+                        }
+                        out.add(row);
+                    }
+                    return out;
+                })
+                .orElseGet(List::of);
+    }
+
+    private Optional<LocalDate> parseDate(String raw) {
+        try {
+            return Optional.of(LocalDate.parse(raw, DATE_VN));
+        } catch (DateTimeParseException ex) {
+            return Optional.empty();
         }
-        List<List<String>> out = new ArrayList<>();
-        for (JsonNode rowNode : json.get("values")) {
-            List<String> row = new ArrayList<>();
-            for (JsonNode cellNode : rowNode) {
-                row.add(cellNode.asText(""));
-            }
-            out.add(row);
+    }
+
+    private Optional<LocalTime> parseTime(String raw) {
+        try {
+            return Optional.of(LocalTime.parse(raw, TIME_24));
+        } catch (DateTimeParseException ex) {
+            return Optional.empty();
         }
-        return out;
+    }
+
+    private Optional<Long> parsePrice(String raw) {
+        try {
+            String digits = raw.replace(".", "").replace(",", "").replace("đ", "").trim();
+            long val = Long.parseLong(digits);
+            return val > 0 ? Optional.of(val) : Optional.empty();
+        } catch (NumberFormatException ex) {
+            return Optional.empty();
+        }
     }
 
     private SlotStatus parseSheetStatus(String raw) {
-        String normalized = raw == null ? "" : raw.trim().toUpperCase();
-        if (normalized.equals("DONG") || normalized.equals("ĐÓNG") || normalized.equals("CLOSED")) {
-            return SlotStatus.CLOSED;
-        }
-        return SlotStatus.OPEN;
+        String normalized = Optional.ofNullable(raw).map(s -> s.trim().toUpperCase()).orElse("");
+        return (normalized.equals("DONG") || normalized.equals("ĐÓNG") || normalized.equals("CLOSED"))
+                ? SlotStatus.CLOSED
+                : SlotStatus.OPEN;
     }
 
     private String cell(List<String> row, int index) {
-        if (index >= row.size() || row.get(index) == null) return "";
-        return row.get(index).trim();
+        return index < row.size() ? Optional.ofNullable(row.get(index)).map(String::trim).orElse("") : "";
     }
 
     private String extractSpreadsheetId(String urlOrId) {
         Matcher m = SPREADSHEET_ID_PATTERN.matcher(urlOrId.trim());
-        if (m.find()) {
-            return m.group(1);
-        }
-        return urlOrId.trim();
+        return m.find() ? m.group(1) : urlOrId.trim();
     }
 
-    @SuppressWarnings("unchecked")
+    private SheetSyncDtos.RowErrorDto rowError(int rowNumber, String col, String message) {
+        return SheetSyncDtos.RowErrorDto.builder()
+                .rowNumber(rowNumber)
+                .column(col)
+                .message(message)
+                .build();
+    }
+
     private SheetSyncDtos.SheetConnectionDto toDto(SheetConnection conn) {
-        Field field = fieldRepository.findById(conn.getFieldId()).orElse(null);
+        String fieldName = fieldRepository.findById(conn.getFieldId()).map(Field::getName).orElse("");
         List<SheetSyncDtos.SyncLogDto> logs = syncLogRepository.findTop20ByConnectionIdOrderByAtDesc(conn.getId())
                 .stream()
-                .map(l -> {
-                    List<SheetSyncDtos.RowErrorDto> rowErrors = new ArrayList<>();
-                    Object rawErrors = l.getDetail() != null ? l.getDetail().get("errors") : null;
-                    if (rawErrors instanceof List<?> list) {
-                        for (Object item : list) {
-                            if (item instanceof Map<?, ?> map) {
-                                int rn = map.get("rowNumber") instanceof Number n ? n.intValue() : 0;
-                                String col = map.get("column") != null ? map.get("column").toString() : "";
-                                String msg = map.get("message") != null ? map.get("message").toString() : "";
-                                rowErrors.add(new SheetSyncDtos.RowErrorDto(rn, col, msg));
-                            }
-                        }
-                    }
-                    return new SheetSyncDtos.SyncLogDto(
-                            l.getId(), l.getDirection(), l.getRowsOk(), l.getRowsError(), rowErrors, l.getAt());
-                })
+                .map(l -> SheetSyncDtos.SyncLogDto.builder()
+                        .id(l.getId())
+                        .direction(l.getDirection())
+                        .rowsOk(l.getRowsOk())
+                        .rowsError(l.getRowsError())
+                        .errors(extractRowErrors(l.getDetail()))
+                        .at(l.getAt())
+                        .build())
                 .toList();
 
-        return new SheetSyncDtos.SheetConnectionDto(
-                conn.getId(),
-                conn.getFieldId(),
-                field != null ? field.getName() : "",
-                "https://docs.google.com/spreadsheets/d/" + conn.getSpreadsheetId() + "/edit",
-                conn.getSpreadsheetId(),
-                conn.getTabName(),
-                List.of(conn.getTabName()),
-                conn.getGoogleEmail(),
-                conn.getStatus(),
-                conn.getLastPullAt(),
-                conn.getLastError(),
-                logs
-        );
+        return SheetSyncDtos.SheetConnectionDto.builder()
+                .id(conn.getId())
+                .fieldId(conn.getFieldId())
+                .fieldName(fieldName)
+                .spreadsheetUrl("https://docs.google.com/spreadsheets/d/" + conn.getSpreadsheetId() + "/edit")
+                .spreadsheetId(conn.getSpreadsheetId())
+                .tabName(conn.getTabName())
+                .availableTabs(List.of(conn.getTabName()))
+                .googleEmail(conn.getGoogleEmail())
+                .status(conn.getStatus())
+                .lastPullAt(conn.getLastPullAt())
+                .lastError(conn.getLastError())
+                .logs(logs)
+                .build();
+    }
+
+    private List<SheetSyncDtos.RowErrorDto> extractRowErrors(Map<String, Object> detail) {
+        return Optional.ofNullable(detail)
+                .map(d -> d.get("errors"))
+                .filter(List.class::isInstance)
+                .map(list -> ((List<?>) list).stream()
+                        .filter(Map.class::isInstance)
+                        .map(item -> (Map<?, ?>) item)
+                        .map(map -> SheetSyncDtos.RowErrorDto.builder()
+                                .rowNumber(map.get("rowNumber") instanceof Number n ? n.intValue() : 0)
+                                .column(Optional.ofNullable(map.get("column")).map(Object::toString).orElse(""))
+                                .message(Optional.ofNullable(map.get("message")).map(Object::toString).orElse(""))
+                                .build())
+                        .toList())
+                .orElseGet(List::of);
     }
 }

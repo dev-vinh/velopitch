@@ -40,9 +40,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -79,77 +79,58 @@ public class MatchService {
                                                 MatchStatus status,
                                                 String search,
                                                 UUID viewerUserId) {
-        List<Match> base = status != null
-                ? matchRepository.findByStatusOrderByCreatedAtDesc(status)
-                : matchRepository.findAllByOrderByCreatedAtDesc();
+        List<Match> base = Optional.ofNullable(status)
+                .map(matchRepository::findByStatusOrderByCreatedAtDesc)
+                .orElseGet(matchRepository::findAllByOrderByCreatedAtDesc);
 
         LocalDate todayVn = LocalDate.now(SlotService.VN_ZONE);
+        Optional<String> districtOpt = trimNonBlank(district);
+        Optional<String> splitOpt = trimNonBlank(split);
+        Optional<String> dateOpt = trimNonBlank(date);
+        Optional<String> timeSlotOpt = trimNonBlank(timeSlot);
+        Optional<String> searchOpt = trimNonBlank(search).map(String::toLowerCase);
 
         return base.stream()
                 .map(m -> toDto(m, viewerUserId))
-                .filter(dto -> district == null || district.isBlank() || dto.district().equalsIgnoreCase(district.trim()))
-                .filter(dto -> pitchType == null || dto.pitchType().equals(pitchType.name()))
-                .filter(dto -> maxPrice == null || dto.totalPrice() <= maxPrice)
-                .filter(dto -> split == null || split.isBlank() || (dto.splitA() + "-" + dto.splitB()).equals(split.trim()))
-                .filter(dto -> {
-                    if (date == null || date.isBlank()) return true;
-                    LocalDate matchDate = dto.startAt().atZone(SlotService.VN_ZONE).toLocalDate();
-                    if ("TODAY".equalsIgnoreCase(date)) return matchDate.equals(todayVn);
-                    if ("TOMORROW".equalsIgnoreCase(date)) return matchDate.equals(todayVn.plusDays(1));
-                    if ("WEEKEND".equalsIgnoreCase(date)) {
-                        int dow = matchDate.getDayOfWeek().getValue();
-                        return dow == 6 || dow == 7;
-                    }
-                    return matchDate.toString().equals(date.trim());
-                })
-                .filter(dto -> {
-                    if (timeSlot == null || timeSlot.isBlank()) return true;
-                    int hr = dto.startAt().atZone(SlotService.VN_ZONE).getHour();
-                    if ("MORNING".equalsIgnoreCase(timeSlot)) return hr < 12;
-                    if ("AFTERNOON".equalsIgnoreCase(timeSlot)) return hr >= 12 && hr < 18;
-                    if ("EVENING".equalsIgnoreCase(timeSlot)) return hr >= 18;
-                    return true;
-                })
-                .filter(dto -> {
-                    if (search == null || search.isBlank()) return true;
-                    String q = search.trim().toLowerCase();
-                    return dto.code().toLowerCase().contains(q)
-                            || dto.fieldName().toLowerCase().contains(q)
-                            || dto.district().toLowerCase().contains(q)
-                            || (dto.teamA() != null && dto.teamA().name().toLowerCase().contains(q));
-                })
+                .filter(dto -> districtOpt.map(d -> dto.district().equalsIgnoreCase(d)).orElse(true))
+                .filter(dto -> Optional.ofNullable(pitchType).map(pt -> dto.pitchType().equals(pt.name())).orElse(true))
+                .filter(dto -> Optional.ofNullable(maxPrice).map(mp -> dto.totalPrice() <= mp).orElse(true))
+                .filter(dto -> splitOpt.map(sp -> (dto.splitA() + "-" + dto.splitB()).equals(sp)).orElse(true))
+                .filter(dto -> dateOpt.map(d -> matchesDateFilter(dto.startAt(), d, todayVn)).orElse(true))
+                .filter(dto -> timeSlotOpt.map(ts -> matchesTimeSlotFilter(dto.startAt(), ts)).orElse(true))
+                .filter(dto -> searchOpt.map(q -> matchesSearch(dto, q)).orElse(true))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public MatchDtos.MatchDto getMatchByCode(String code, UUID viewerUserId) {
-        Match match = matchRepository.findByCodeIgnoreCase(code)
+        return matchRepository.findByCodeIgnoreCase(code)
+                .map(m -> toDto(m, viewerUserId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        return toDto(match, viewerUserId);
     }
 
     @Transactional(readOnly = true)
     public List<MatchDtos.MatchDto> listMyMatches(UUID userId) {
-        List<Team> myTeams = teamRepository.findByOwnerUserIdAndActiveTrueOrderByCreatedAtDesc(userId);
-        Set<UUID> myTeamIds = new HashSet<>();
-        myTeams.forEach(t -> myTeamIds.add(t.getId()));
+        Set<UUID> myTeamIds = teamRepository.findByOwnerUserIdAndActiveTrueOrderByCreatedAtDesc(userId).stream()
+                .map(Team::getId)
+                .collect(Collectors.toSet());
 
         return matchRepository.findAllByOrderByCreatedAtDesc().stream()
                 .filter(m -> m.getCreatedByUserId().equals(userId)
-                        || (m.getTeamAId() != null && myTeamIds.contains(m.getTeamAId()))
-                        || (m.getTeamBId() != null && myTeamIds.contains(m.getTeamBId())))
+                        || Optional.ofNullable(m.getTeamAId()).map(myTeamIds::contains).orElse(false)
+                        || Optional.ofNullable(m.getTeamBId()).map(myTeamIds::contains).orElse(false))
                 .map(m -> toDto(m, userId))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<MatchDtos.MatchDto> listOwnerMatches(UUID ownerUserId) {
-        List<Field> fields = fieldRepository.findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId);
-        List<UUID> pitchIds = fields.stream()
+        List<UUID> pitchIds = fieldRepository.findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId).stream()
                 .flatMap(f -> pitchRepository.findByFieldIdOrderByNameAsc(f.getId()).stream())
                 .map(Pitch::getId)
                 .toList();
         if (pitchIds.isEmpty()) return List.of();
+
         List<UUID> slotIds = slotRepository.findByPitchIdInOrderByStartAtAsc(pitchIds).stream()
                 .map(Slot::getId)
                 .toList();
@@ -160,9 +141,6 @@ public class MatchService {
                 .toList();
     }
 
-    /**
-     * Player creates a new OPEN match on an available slot (Redisson lock + SELECT FOR UPDATE).
-     */
     public MatchDtos.MatchDto createPlayerMatch(UUID userId, MatchDtos.CreatePlayerMatchRequest req) {
         validateSplit(req.splitA(), req.splitB());
         return lockHelper.executeWithLock("slot:" + req.slotId(), ErrorCode.SLOT_NOT_AVAILABLE, () ->
@@ -179,8 +157,8 @@ public class MatchService {
                             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy slot."));
                     ensureSlotBookable(slot);
 
-                    UUID ownerUserId = resolveOwnerUserId(slot);
-                    // Business rule Sprint 4: Block booking when pitch owner has < 10 available points
+                    UUID ownerUserId = resolveOwnerUserId(slot)
+                            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
                     pointsService.ensureEnoughPointsForMatch(ownerUserId);
 
                     Match match = createMatchEntity(slot, userId, MatchCreatedByType.PLAYER,
@@ -190,9 +168,6 @@ public class MatchService {
         );
     }
 
-    /**
-     * Pitch owner posts a new OPEN match directly from an empty slot.
-     */
     public MatchDtos.MatchDto createOwnerMatch(UUID ownerUserId, MatchDtos.CreateOwnerMatchRequest req) {
         validateSplit(req.splitA(), req.splitB());
         return lockHelper.executeWithLock("slot:" + req.slotId(), ErrorCode.SLOT_NOT_AVAILABLE, () ->
@@ -200,10 +175,10 @@ public class MatchService {
                     fieldService.ensureOwnerApproved(ownerUserId);
                     Slot slot = slotRepository.findByIdForUpdate(req.slotId())
                             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy slot."));
-                    UUID fieldOwner = resolveOwnerUserId(slot);
-                    if (!ownerUserId.equals(fieldOwner)) {
-                        throw new BusinessException(ErrorCode.FORBIDDEN);
-                    }
+                    resolveOwnerUserId(slot)
+                            .filter(ownerUserId::equals)
+                            .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
+
                     ensureSlotBookable(slot);
                     pointsService.ensureEnoughPointsForMatch(ownerUserId);
 
@@ -219,10 +194,6 @@ public class MatchService {
         );
     }
 
-    /**
-     * Team B (or first team for owner-posted match) accepts an OPEN match.
-     * Protected against race conditions by Redisson distributed lock + PostgreSQL SELECT ... FOR UPDATE.
-     */
     public MatchDtos.MatchDto acceptMatch(String idOrCode, UUID teamId, UUID userId) {
         String lockKey = "match:" + idOrCode.trim().toUpperCase();
         return lockHelper.executeWithLock(lockKey, ErrorCode.MATCH_ALREADY_TAKEN, () ->
@@ -252,7 +223,6 @@ public class MatchService {
                     Slot slot = slotRepository.findByIdForUpdate(match.getSlotId())
                             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
 
-                    // Owner-created match with no Team A yet -> first player becomes Team A
                     if (match.getTeamAId() == null) {
                         match.setTeamAId(team.getId());
                         matchRepository.save(match);
@@ -309,9 +279,6 @@ public class MatchService {
         );
     }
 
-    /**
-     * Creator withdraws an OPEN match before anyone accepts it.
-     */
     @Transactional
     public void withdrawOpenMatch(String idOrCode, UUID userId) {
         Match match = findMatchForUpdate(idOrCode);
@@ -320,13 +287,16 @@ public class MatchService {
         }
         Slot slot = slotRepository.findByIdForUpdate(match.getSlotId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        UUID fieldOwner = resolveOwnerUserId(slot);
-        if (!match.getCreatedByUserId().equals(userId) && !userId.equals(fieldOwner)) {
+        Optional<UUID> fieldOwnerOpt = resolveOwnerUserId(slot);
+        boolean isOwnerOrCreator = match.getCreatedByUserId().equals(userId)
+                || fieldOwnerOpt.map(userId::equals).orElse(false);
+        if (!isOwnerOrCreator) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
-        if (match.getPointsReserved() > 0 && fieldOwner != null) {
-            pointsService.releaseReservedPoints(fieldOwner, match.getId(), match.getCode(), match.getPointsReserved());
+        if (match.getPointsReserved() > 0) {
+            fieldOwnerOpt.ifPresent(ownerId ->
+                    pointsService.releaseReservedPoints(ownerId, match.getId(), match.getCode(), match.getPointsReserved()));
             match.setPointsReserved(0);
         }
 
@@ -341,11 +311,6 @@ public class MatchService {
         recordEvent(match.getId(), "WITHDRAWN", userId, Map.of());
     }
 
-    /**
-     * Sprint 4: Valid match cancellation (>= 4 hours before kickoff).
-     * Refunds 100% of both deposits to wallets, frees slot, releases owner points,
-     * and applies consecutive cancel discipline (warn at 2, auto-lock at 3).
-     */
     @Transactional
     public MatchDtos.MatchDto cancelMatch(String code, UUID userId, String reason) {
         Match match = findMatchForUpdate(code);
@@ -361,28 +326,25 @@ public class MatchService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Chỉ có thể hủy kèo ở trạng thái Đang tìm đối hoặc Đã chốt.");
         }
 
-        Team teamA = match.getTeamAId() != null ? teamRepository.findById(match.getTeamAId()).orElse(null) : null;
-        Team teamB = match.getTeamBId() != null ? teamRepository.findById(match.getTeamBId()).orElse(null) : null;
+        Optional<Team> teamAOpt = Optional.ofNullable(match.getTeamAId()).flatMap(teamRepository::findById);
+        Optional<Team> teamBOpt = Optional.ofNullable(match.getTeamBId()).flatMap(teamRepository::findById);
 
-        boolean isA = teamA != null && teamA.getOwnerUserId().equals(userId);
-        boolean isB = teamB != null && teamB.getOwnerUserId().equals(userId);
+        boolean isA = teamAOpt.map(Team::getOwnerUserId).map(userId::equals).orElse(false);
+        boolean isB = teamBOpt.map(Team::getOwnerUserId).map(userId::equals).orElse(false);
         if (!isA && !isB) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Chỉ đội trưởng Đội A hoặc Đội B mới có quyền hủy kèo.");
         }
 
         int cutoffHours = settingService.getInt("match.cancel_cutoff_hours", 4);
-        Instant now = Instant.now();
         Instant latestCancelAt = slot.getStartAt().minus(cutoffHours, ChronoUnit.HOURS);
-        if (now.isAfter(latestCancelAt)) {
+        if (Instant.now().isAfter(latestCancelAt)) {
             throw new BusinessException(
                     ErrorCode.CANCEL_TOO_LATE,
                     "Không thể hủy kèo trong vòng " + cutoffHours + " giờ trước giờ bóng lăn."
             );
         }
 
-        // Refund 100% of PAID deposits back to both teams' wallets
-        List<Deposit> deposits = depositRepository.findByMatchId(match.getId());
-        for (Deposit dep : deposits) {
+        depositRepository.findByMatchId(match.getId()).forEach(dep -> {
             Deposit lockedDep = depositRepository.findByIdForUpdate(dep.getId()).orElse(dep);
             if (lockedDep.getStatus() == DepositStatus.PAID) {
                 ledgerService.creditWallet(
@@ -398,12 +360,11 @@ public class MatchService {
                 lockedDep.setStatus(DepositStatus.REFUNDED);
                 depositRepository.save(lockedDep);
             }
-        }
+        });
 
-        // Release owner reserved points and re-open slot
-        UUID ownerUserId = resolveOwnerUserId(slot);
-        if (match.getPointsReserved() > 0 && ownerUserId != null) {
-            pointsService.releaseReservedPoints(ownerUserId, match.getId(), match.getCode(), match.getPointsReserved());
+        if (match.getPointsReserved() > 0) {
+            resolveOwnerUserId(slot).ifPresent(ownerId ->
+                    pointsService.releaseReservedPoints(ownerId, match.getId(), match.getCode(), match.getPointsReserved()));
             match.setPointsReserved(0);
         }
         slot.setStatus(SlotStatus.OPEN);
@@ -411,40 +372,35 @@ public class MatchService {
         slotRepository.save(slot);
 
         match.setStatus(MatchStatus.CANCELLED);
-        match.setCancelledByTeamId(isA ? teamA.getId() : teamB.getId());
-        match.setCancelReason(reason != null && !reason.isBlank() ? reason.trim() : "Hủy kèo hợp lệ trước giờ đá");
+        match.setCancelledByTeamId((isA ? teamAOpt : teamBOpt).map(Team::getId).orElse(null));
+        match.setCancelReason(trimNonBlank(reason).orElse("Hủy kèo hợp lệ trước giờ đá"));
         matchRepository.save(match);
 
-        // Apply consecutive cancel discipline on cancelling captain (warn@2, lock@3)
         applyCancelDiscipline(userId, "Hủy kèo liên tiếp lần thứ 3");
 
-        // Notify opponent
-        UUID opponentUserId = isA ? (teamB != null ? teamB.getOwnerUserId() : null) : (teamA != null ? teamA.getOwnerUserId() : null);
-        notificationService.send(
-                opponentUserId,
-                "MATCH_CANCELLED",
-                "Đối thủ đã hủy kèo " + match.getCode(),
-                "Kèo bị hủy trước " + cutoffHours + " giờ. Tiền cọc của đội bạn đã được hoàn 100% về Ví VeloPitch.",
-                "/vi"
-        );
+        (isA ? teamBOpt : teamAOpt)
+                .map(Team::getOwnerUserId)
+                .ifPresent(opponentId -> notificationService.send(
+                        opponentId,
+                        "MATCH_CANCELLED",
+                        "Đối thủ đã hủy kèo " + match.getCode(),
+                        "Kèo bị hủy trước " + cutoffHours + " giờ. Tiền cọc của đội bạn đã được hoàn 100% về Ví VeloPitch.",
+                        "/vi"
+                ));
 
         recordEvent(match.getId(), "CANCELLED", userId, Map.of("reason", match.getCancelReason()));
         return toDto(match, userId);
     }
 
-    /**
-     * Sprint 4: Pitch owner reports no-show within exact 20-minute window after match endAt.
-     * Applies configurable `penalty.owner_share_percent` (default 0% => 100% penalty to present team).
-     */
     @Transactional
     public MatchDtos.MatchDto reportNoShow(UUID ownerUserId, String code, OwnerReportSide side, String ip) {
         Match match = findMatchForUpdate(code);
         Slot slot = slotRepository.findByIdForUpdate(match.getSlotId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        UUID fieldOwner = resolveOwnerUserId(slot);
-        if (!ownerUserId.equals(fieldOwner)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
-        }
+        resolveOwnerUserId(slot)
+                .filter(ownerUserId::equals)
+                .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN));
+
         if (match.getStatus() != MatchStatus.CONFIRMED) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Chỉ báo vắng được với trận ở trạng thái Đã chốt kèo.");
         }
@@ -497,7 +453,6 @@ public class MatchService {
             depositRepository.save(absentDep);
             depositRepository.save(presentDep);
 
-            // 1. Refund present team's own deposit 100%
             ledgerService.creditWallet(
                     presentDep.getUserId(),
                     presentDep.getAmount(),
@@ -509,7 +464,6 @@ public class MatchService {
                     "Hoàn 100% tiền cọc do đối thủ vắng mặt trận " + match.getCode()
             );
 
-            // 2. Split absent team's forfeited deposit according to penalty.owner_share_percent (default 0%)
             int ownerSharePercent = Math.max(0, Math.min(100, settingService.getInt("penalty.owner_share_percent", 0)));
             long forfeited = absentDep.getAmount();
             long ownerShare = Math.round((forfeited * ownerSharePercent) / 100.0);
@@ -560,7 +514,6 @@ public class MatchService {
             );
         }
 
-        // Release reserved owner points since match did not complete
         if (match.getPointsReserved() > 0) {
             pointsService.releaseReservedPoints(ownerUserId, match.getId(), match.getCode(), match.getPointsReserved());
             match.setPointsReserved(0);
@@ -578,9 +531,6 @@ public class MatchService {
         return toDto(match, ownerUserId);
     }
 
-    /**
-     * Completes a CONFIRMED match (called by owner confirm or automatically by SettleMatchJob after 20-min window).
-     */
     @Transactional
     public MatchDtos.MatchDto completeMatch(UUID matchId, UUID actorUserId) {
         Match match = matchRepository.findByIdForUpdate(matchId)
@@ -591,14 +541,13 @@ public class MatchService {
 
         Slot slot = slotRepository.findByIdForUpdate(match.getSlotId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        UUID ownerUserId = resolveOwnerUserId(slot);
-        if (actorUserId != null && !actorUserId.equals(ownerUserId)) {
+        Optional<UUID> ownerUserIdOpt = resolveOwnerUserId(slot);
+        if (actorUserId != null && !ownerUserIdOpt.map(actorUserId::equals).orElse(false)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
-        List<Deposit> deposits = depositRepository.findByMatchId(match.getId());
         long totalEscrow = 0;
-        for (Deposit dep : deposits) {
+        for (Deposit dep : depositRepository.findByMatchId(match.getId())) {
             Deposit lockedDep = depositRepository.findByIdForUpdate(dep.getId()).orElse(dep);
             if (lockedDep.getStatus() == DepositStatus.PAID) {
                 totalEscrow += lockedDep.getAmount();
@@ -608,29 +557,31 @@ public class MatchService {
             }
         }
 
-        if (totalEscrow > 0 && ownerUserId != null) {
-            ledgerService.postJournal(
+        final long escrowAmount = totalEscrow;
+        if (escrowAmount > 0) {
+            ownerUserIdOpt.ifPresent(ownerId -> ledgerService.postJournal(
                     "MATCH_COMPLETED_SETTLEMENT",
                     match.getId(),
                     "MATCH",
                     match.getId(),
                     "Quyết toán tiền cọc 2 đội về chủ sân cho trận hoàn thành " + match.getCode(),
                     List.of(
-                            LedgerService.LineSpec.debit(ledgerService.escrowAccount(match.getId(), match.getCode()), totalEscrow),
-                            LedgerService.LineSpec.credit(ledgerService.ownerPayableAccount(ownerUserId), totalEscrow)
+                            LedgerService.LineSpec.debit(ledgerService.escrowAccount(match.getId(), match.getCode()), escrowAmount),
+                            LedgerService.LineSpec.credit(ledgerService.ownerPayableAccount(ownerId), escrowAmount)
                     )
-            );
+            ));
         }
 
-        // Charge reserved 10 owner points on COMPLETED
-        if (match.getPointsReserved() > 0 && !match.isPointsCharged() && ownerUserId != null) {
-            pointsService.chargeReservedPoints(ownerUserId, match.getId(), match.getCode(), match.getPointsReserved());
-            match.setPointsCharged(true);
+        if (match.getPointsReserved() > 0 && !match.isPointsCharged()) {
+            ownerUserIdOpt.ifPresent(ownerId -> {
+                pointsService.chargeReservedPoints(ownerId, match.getId(), match.getCode(), match.getPointsReserved());
+                match.setPointsCharged(true);
+            });
         }
 
         match.setStatus(MatchStatus.COMPLETED);
         matchRepository.save(match);
-        recordEvent(match.getId(), "COMPLETED", actorUserId, Map.of("totalEscrowApplied", totalEscrow));
+        recordEvent(match.getId(), "COMPLETED", actorUserId, Map.of("totalEscrowApplied", escrowAmount));
         return toDto(match, actorUserId);
     }
 
@@ -641,29 +592,26 @@ public class MatchService {
         return completeMatch(match.getId(), ownerUserId);
     }
 
-    /**
-     * Executed periodically by ExpireOpenMatchesJob: expires OPEN matches with < 4h until kickoff.
-     */
     @Transactional
     public int expireStaleOpenMatches(Instant now) {
-        List<Match> stale = matchRepository.findByStatusAndOpenExpiresAtBefore(MatchStatus.OPEN, now);
         int count = 0;
-        for (Match candidate : stale) {
-            Match match = matchRepository.findByIdForUpdate(candidate.getId()).orElse(null);
-            if (match == null || match.getStatus() != MatchStatus.OPEN) continue;
+        for (Match candidate : matchRepository.findByStatusAndOpenExpiresAtBefore(MatchStatus.OPEN, now)) {
+            Optional<Match> lockedOpt = matchRepository.findByIdForUpdate(candidate.getId())
+                    .filter(m -> m.getStatus() == MatchStatus.OPEN);
+            if (lockedOpt.isEmpty()) continue;
 
-            Slot slot = slotRepository.findByIdForUpdate(match.getSlotId()).orElse(null);
-            if (slot != null) {
-                UUID ownerUserId = resolveOwnerUserId(slot);
-                if (match.getPointsReserved() > 0 && ownerUserId != null) {
-                    pointsService.releaseReservedPoints(ownerUserId, match.getId(), match.getCode(), match.getPointsReserved());
+            Match match = lockedOpt.get();
+            slotRepository.findByIdForUpdate(match.getSlotId()).ifPresent(slot -> {
+                if (match.getPointsReserved() > 0) {
+                    resolveOwnerUserId(slot).ifPresent(ownerId ->
+                            pointsService.releaseReservedPoints(ownerId, match.getId(), match.getCode(), match.getPointsReserved()));
                     match.setPointsReserved(0);
                 }
                 if (match.getId().equals(slot.getMatchId())) {
                     slot.setMatchId(null);
                     slotRepository.save(slot);
                 }
-            }
+            });
 
             match.setStatus(MatchStatus.EXPIRED);
             matchRepository.save(match);
@@ -673,61 +621,54 @@ public class MatchService {
         return count;
     }
 
-    /**
-     * Executed every minute by SettleMatchJob: settles CONFIRMED matches whose 20-minute no-show window ended.
-     */
     @Transactional
     public int settleElapsedConfirmedMatches(Instant now) {
         int reportWindowMinutes = settingService.getInt("match.noshow_report_minutes", 20);
         Instant cutoffEndAt = now.minus(reportWindowMinutes, ChronoUnit.MINUTES);
         List<Match> ready = matchRepository.findConfirmedMatchesEndedBefore(cutoffEndAt);
-        int count = 0;
-        for (Match m : ready) {
-            completeMatch(m.getId(), null);
-            count++;
-        }
-        return count;
+        ready.forEach(m -> completeMatch(m.getId(), null));
+        return ready.size();
     }
 
     private void applyCancelDiscipline(UUID userId, String lockReason) {
-        User user = userRepository.findById(userId).orElse(null);
-        if (user == null) return;
-        int warnAt = settingService.getInt("cancel.warn_at", 2);
-        int lockAt = settingService.getInt("cancel.lock_at", 3);
+        userRepository.findById(userId).ifPresent(user -> {
+            int warnAt = settingService.getInt("cancel.warn_at", 2);
+            int lockAt = settingService.getInt("cancel.lock_at", 3);
 
-        int next = user.getConsecutiveCancels() + 1;
-        user.setConsecutiveCancels(next);
-        if (next >= lockAt) {
-            user.setStatus(UserStatus.LOCKED);
-            user.setLockedReason(lockReason);
-            refreshTokenRepository.revokeAllActiveByUserId(userId, Instant.now());
-            notificationService.send(
-                    userId,
-                    "ACCOUNT_LOCKED",
-                    "Tài khoản đã bị khóa tự động",
-                    "Bạn đã vi phạm hủy/vắng mặt liên tiếp " + next + " lần. Vui lòng liên hệ quản trị viên VeloPitch.",
-                    "/tai-khoan"
-            );
-        } else if (next == warnAt) {
-            user.setCancelWarnedAt(Instant.now());
-            notificationService.send(
-                    userId,
-                    "CANCEL_WARNING",
-                    "Cảnh báo kỷ luật: Hủy kèo lần " + next + " liên tiếp",
-                    "Nếu tiếp tục hủy hoặc vắng mặt ở lần thứ " + lockAt + ", tài khoản sẽ bị khóa tự động.",
-                    "/tai-khoan"
-            );
-        }
-        userRepository.save(user);
+            int next = user.getConsecutiveCancels() + 1;
+            user.setConsecutiveCancels(next);
+            if (next >= lockAt) {
+                user.setStatus(UserStatus.LOCKED);
+                user.setLockedReason(lockReason);
+                refreshTokenRepository.revokeAllActiveByUserId(userId, Instant.now());
+                notificationService.send(
+                        userId,
+                        "ACCOUNT_LOCKED",
+                        "Tài khoản đã bị khóa tự động",
+                        "Bạn đã vi phạm hủy/vắng mặt liên tiếp " + next + " lần. Vui lòng liên hệ quản trị viên VeloPitch.",
+                        "/tai-khoan"
+                );
+            } else if (next == warnAt) {
+                user.setCancelWarnedAt(Instant.now());
+                notificationService.send(
+                        userId,
+                        "CANCEL_WARNING",
+                        "Cảnh báo kỷ luật: Hủy kèo lần " + next + " liên tiếp",
+                        "Nếu tiếp tục hủy hoặc vắng mặt ở lần thứ " + lockAt + ", tài khoản sẽ bị khóa tự động.",
+                        "/tai-khoan"
+                );
+            }
+            userRepository.save(user);
+        });
     }
 
     private void resetConsecutiveCancels(UUID userId) {
-        userRepository.findById(userId).ifPresent(u -> {
-            if (u.getConsecutiveCancels() > 0) {
-                u.setConsecutiveCancels(0);
-                userRepository.save(u);
-            }
-        });
+        userRepository.findById(userId)
+                .filter(u -> u.getConsecutiveCancels() > 0)
+                .ifPresent(u -> {
+                    u.setConsecutiveCancels(0);
+                    userRepository.save(u);
+                });
     }
 
     private Match createMatchEntity(Slot slot,
@@ -742,21 +683,22 @@ public class MatchService {
         int openExpireHours = settingService.getInt("match.open_expire_hours_before", 4);
         long depositEach = Math.round((slot.getPrice() * depositPercent) / 100.0);
 
-        Match match = new Match();
-        match.setId(UUID.randomUUID());
-        match.setCode(generateUniqueCode());
-        match.setSlotId(slot.getId());
-        match.setCreatedByUserId(createdByUserId);
-        match.setCreatedByType(createdByType);
-        match.setTeamAId(teamAId);
-        match.setSplitA(splitA);
-        match.setSplitB(splitB);
-        match.setTotalPrice(slot.getPrice());
-        match.setDepositEach(depositEach);
-        match.setStatus(MatchStatus.OPEN);
-        match.setNote(note != null ? note.trim() : null);
-        match.setOpenExpiresAt(slot.getStartAt().minus(openExpireHours, ChronoUnit.HOURS));
-        match.setPointsReserved(pointsReserved);
+        Match match = Match.builder()
+                .id(UUID.randomUUID())
+                .code(generateUniqueCode())
+                .slotId(slot.getId())
+                .createdByUserId(createdByUserId)
+                .createdByType(createdByType)
+                .teamAId(teamAId)
+                .splitA(splitA)
+                .splitB(splitB)
+                .totalPrice(slot.getPrice())
+                .depositEach(depositEach)
+                .status(MatchStatus.OPEN)
+                .note(trimNonBlank(note).orElse(null))
+                .openExpiresAt(slot.getStartAt().minus(openExpireHours, ChronoUnit.HOURS))
+                .pointsReserved(pointsReserved)
+                .build();
 
         try {
             matchRepository.saveAndFlush(match);
@@ -773,14 +715,14 @@ public class MatchService {
     }
 
     private void createWaitingDeposit(Match match, UUID teamId, UUID userId) {
-        Deposit d = new Deposit();
-        d.setId(UUID.randomUUID());
-        d.setMatchId(match.getId());
-        d.setTeamId(teamId);
-        d.setUserId(userId);
-        d.setAmount(match.getDepositEach());
-        d.setStatus(DepositStatus.WAITING);
-        depositRepository.save(d);
+        depositRepository.save(Deposit.builder()
+                .id(UUID.randomUUID())
+                .matchId(match.getId())
+                .teamId(teamId)
+                .userId(userId)
+                .amount(match.getDepositEach())
+                .status(DepositStatus.WAITING)
+                .build());
     }
 
     private void ensureSlotBookable(Slot slot) {
@@ -788,8 +730,7 @@ public class MatchService {
             throw new BusinessException(ErrorCode.SLOT_NOT_AVAILABLE);
         }
         int cutoffHours = settingService.getInt("match.open_expire_hours_before", 4);
-        Instant earliestKickoff = Instant.now().plus(cutoffHours, ChronoUnit.HOURS);
-        if (!slot.getStartAt().isAfter(earliestKickoff)) {
+        if (!slot.getStartAt().isAfter(Instant.now().plus(cutoffHours, ChronoUnit.HOURS))) {
             throw new BusinessException(
                     ErrorCode.VALIDATION_ERROR,
                     "Chỉ được tạo kèo cho khung giờ còn hơn " + cutoffHours + " giờ trước giờ bóng lăn."
@@ -813,22 +754,24 @@ public class MatchService {
     }
 
     private Match findMatchForUpdate(String idOrCode) {
+        return parseUuid(idOrCode)
+                .flatMap(matchRepository::findByIdForUpdate)
+                .or(() -> matchRepository.findByCodeForUpdate(idOrCode))
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    }
+
+    private Optional<UUID> parseUuid(String value) {
         try {
-            UUID uuid = UUID.fromString(idOrCode);
-            return matchRepository.findByIdForUpdate(uuid)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+            return Optional.of(UUID.fromString(value));
         } catch (IllegalArgumentException ignored) {
-            return matchRepository.findByCodeForUpdate(idOrCode)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+            return Optional.empty();
         }
     }
 
-    private UUID resolveOwnerUserId(Slot slot) {
-        Pitch pitch = pitchRepository.findById(slot.getPitchId())
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        Field field = fieldRepository.findById(pitch.getFieldId())
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        return field.getOwnerUserId();
+    private Optional<UUID> resolveOwnerUserId(Slot slot) {
+        return pitchRepository.findById(slot.getPitchId())
+                .flatMap(pitch -> fieldRepository.findById(pitch.getFieldId()))
+                .map(Field::getOwnerUserId);
     }
 
     private String generateUniqueCode() {
@@ -846,106 +789,133 @@ public class MatchService {
     }
 
     private void recordEvent(UUID matchId, String type, UUID actorId, Map<String, Object> payload) {
-        MatchEvent ev = new MatchEvent();
-        ev.setId(UUID.randomUUID());
-        ev.setMatchId(matchId);
-        ev.setType(type);
-        ev.setActorUserId(actorId);
-        ev.setPayload(payload);
-        ev.setAt(Instant.now());
-        matchEventRepository.save(ev);
+        matchEventRepository.save(MatchEvent.builder()
+                .id(UUID.randomUUID())
+                .matchId(matchId)
+                .type(type)
+                .actorUserId(actorId)
+                .payload(payload)
+                .at(Instant.now())
+                .build());
     }
 
     public MatchDtos.MatchDto toDto(Match m, UUID viewerUserId) {
-        Slot slot = slotRepository.findById(m.getSlotId()).orElse(null);
-        Pitch pitch = slot != null ? pitchRepository.findById(slot.getPitchId()).orElse(null) : null;
-        Field field = pitch != null ? fieldRepository.findById(pitch.getFieldId()).orElse(null) : null;
+        Optional<Slot> slotOpt = slotRepository.findById(m.getSlotId());
+        Optional<Pitch> pitchOpt = slotOpt.flatMap(s -> pitchRepository.findById(s.getPitchId()));
+        Optional<Field> fieldOpt = pitchOpt.flatMap(p -> fieldRepository.findById(p.getFieldId()));
 
-        Team teamA = m.getTeamAId() != null ? teamRepository.findById(m.getTeamAId()).orElse(null) : null;
-        Team teamB = m.getTeamBId() != null ? teamRepository.findById(m.getTeamBId()).orElse(null) : null;
+        Optional<Team> teamAOpt = Optional.ofNullable(m.getTeamAId()).flatMap(teamRepository::findById);
+        Optional<Team> teamBOpt = Optional.ofNullable(m.getTeamBId()).flatMap(teamRepository::findById);
 
         boolean revealPhones = m.getStatus() == MatchStatus.CONFIRMED
                 || m.getStatus() == MatchStatus.COMPLETED
-                || (field != null && field.getOwnerUserId().equals(viewerUserId));
-
-        MatchDtos.TeamBriefDto teamADto = buildTeamBrief(teamA, revealPhones, viewerUserId);
-        MatchDtos.TeamBriefDto teamBDto = buildTeamBrief(teamB, revealPhones, viewerUserId);
+                || fieldOpt.map(Field::getOwnerUserId).map(id -> id.equals(viewerUserId)).orElse(false);
 
         List<Deposit> deposits = depositRepository.findByMatchId(m.getId());
         MatchDtos.DepositBriefDto depADto = deposits.stream()
                 .filter(d -> d.getTeamId().equals(m.getTeamAId()))
                 .findFirst()
-                .map(d -> toDepositBrief(d, "A", teamA != null ? teamA.getName() : "Đội A", m.getCode()))
+                .map(d -> toDepositBrief(d, "A", teamAOpt.map(Team::getName).orElse("Đội A"), m.getCode()))
                 .orElse(null);
         MatchDtos.DepositBriefDto depBDto = deposits.stream()
                 .filter(d -> d.getTeamId().equals(m.getTeamBId()))
                 .findFirst()
-                .map(d -> toDepositBrief(d, "B", teamB != null ? teamB.getName() : "Đội B", m.getCode()))
+                .map(d -> toDepositBrief(d, "B", teamBOpt.map(Team::getName).orElse("Đội B"), m.getCode()))
                 .orElse(null);
 
-        return new MatchDtos.MatchDto(
-                m.getId(),
-                m.getCode(),
-                m.getSlotId(),
-                field != null ? field.getId() : null,
-                field != null ? field.getName() : "",
-                field != null ? field.getAddress() : "",
-                field != null ? field.getDistrict() : "",
-                pitch != null ? pitch.getId() : null,
-                pitch != null ? pitch.getName() : "",
-                pitch != null ? pitch.getPitchType().name() : "S7",
-                slot != null ? slot.getStartAt() : m.getCreatedAt(),
-                slot != null ? slot.getEndAt() : m.getCreatedAt(),
-                m.getCreatedByUserId(),
-                m.getCreatedByType().name(),
-                teamADto,
-                teamBDto,
-                m.getSplitA(),
-                m.getSplitB(),
-                m.getTotalPrice(),
-                m.getDepositEach(),
-                m.getStatus().name(),
-                m.getNote(),
-                m.getPayDeadlineAt(),
-                m.getOpenExpiresAt(),
-                m.getCancelReason(),
-                m.getOwnerReport() != null ? m.getOwnerReport().name() : null,
-                m.getOwnerReportedAt(),
-                depADto,
-                depBDto,
-                Instant.now()
-        );
+        return MatchDtos.MatchDto.builder()
+                .id(m.getId())
+                .code(m.getCode())
+                .slotId(m.getSlotId())
+                .fieldId(fieldOpt.map(Field::getId).orElse(null))
+                .fieldName(fieldOpt.map(Field::getName).orElse(""))
+                .fieldAddress(fieldOpt.map(Field::getAddress).orElse(""))
+                .district(fieldOpt.map(Field::getDistrict).orElse(""))
+                .pitchId(pitchOpt.map(Pitch::getId).orElse(null))
+                .pitchName(pitchOpt.map(Pitch::getName).orElse(""))
+                .pitchType(pitchOpt.map(p -> p.getPitchType().name()).orElse("S7"))
+                .startAt(slotOpt.map(Slot::getStartAt).orElse(m.getCreatedAt()))
+                .endAt(slotOpt.map(Slot::getEndAt).orElse(m.getCreatedAt()))
+                .createdByUserId(m.getCreatedByUserId())
+                .createdByType(m.getCreatedByType().name())
+                .teamA(teamAOpt.map(t -> buildTeamBrief(t, revealPhones, viewerUserId)).orElse(null))
+                .teamB(teamBOpt.map(t -> buildTeamBrief(t, revealPhones, viewerUserId)).orElse(null))
+                .splitA(m.getSplitA())
+                .splitB(m.getSplitB())
+                .totalPrice(m.getTotalPrice())
+                .depositEach(m.getDepositEach())
+                .status(m.getStatus().name())
+                .note(m.getNote())
+                .payDeadlineAt(m.getPayDeadlineAt())
+                .openExpiresAt(m.getOpenExpiresAt())
+                .cancelReason(m.getCancelReason())
+                .ownerReport(Optional.ofNullable(m.getOwnerReport()).map(Enum::name).orElse(null))
+                .ownerReportedAt(m.getOwnerReportedAt())
+                .depositA(depADto)
+                .depositB(depBDto)
+                .serverTime(Instant.now())
+                .build();
     }
 
     private MatchDtos.TeamBriefDto buildTeamBrief(Team team, boolean revealPhones, UUID viewerUserId) {
-        if (team == null) return null;
-        User captain = userRepository.findById(team.getOwnerUserId()).orElse(null);
-        boolean canSeePhone = revealPhones || (viewerUserId != null && viewerUserId.equals(team.getOwnerUserId()));
-        String phone = (captain != null && canSeePhone) ? captain.getPhone() : "";
-        return new MatchDtos.TeamBriefDto(
-                team.getId(),
-                team.getName(),
-                team.getLevel().name(),
-                team.getDistrict(),
-                team.getOwnerUserId(),
-                captain != null ? captain.getFullName() : "",
-                phone != null ? phone : ""
-        );
+        Optional<User> captainOpt = userRepository.findById(team.getOwnerUserId());
+        boolean canSeePhone = revealPhones || Objects.equals(viewerUserId, team.getOwnerUserId());
+        String phone = canSeePhone ? captainOpt.map(User::getPhone).orElse("") : "";
+
+        return MatchDtos.TeamBriefDto.builder()
+                .id(team.getId())
+                .name(team.getName())
+                .level(team.getLevel().name())
+                .district(team.getDistrict())
+                .ownerUserId(team.getOwnerUserId())
+                .captainName(captainOpt.map(User::getFullName).orElse(""))
+                .captainPhone(phone)
+                .build();
     }
 
     private MatchDtos.DepositBriefDto toDepositBrief(Deposit d, String side, String teamName, String matchCode) {
-        return new MatchDtos.DepositBriefDto(
-                d.getId(),
-                d.getMatchId(),
-                d.getTeamId(),
-                side,
-                teamName,
-                d.getUserId(),
-                d.getAmount(),
-                d.getStatus().name(),
-                d.getPaidAt(),
-                d.getMethod() != null ? d.getMethod().name() : null,
-                "KEO " + matchCode + " " + side
-        );
+        return MatchDtos.DepositBriefDto.builder()
+                .id(d.getId())
+                .matchId(d.getMatchId())
+                .teamId(d.getTeamId())
+                .teamSide(side)
+                .teamName(teamName)
+                .userId(d.getUserId())
+                .amount(d.getAmount())
+                .status(d.getStatus().name())
+                .paidAt(d.getPaidAt())
+                .method(Optional.ofNullable(d.getMethod()).map(Enum::name).orElse(null))
+                .transferNote("KEO " + matchCode + " " + side)
+                .build();
+    }
+
+    private boolean matchesDateFilter(Instant startAt, String date, LocalDate todayVn) {
+        LocalDate matchDate = startAt.atZone(SlotService.VN_ZONE).toLocalDate();
+        if ("TODAY".equalsIgnoreCase(date)) return matchDate.equals(todayVn);
+        if ("TOMORROW".equalsIgnoreCase(date)) return matchDate.equals(todayVn.plusDays(1));
+        if ("WEEKEND".equalsIgnoreCase(date)) {
+            int dow = matchDate.getDayOfWeek().getValue();
+            return dow == 6 || dow == 7;
+        }
+        return matchDate.toString().equals(date);
+    }
+
+    private boolean matchesTimeSlotFilter(Instant startAt, String timeSlot) {
+        int hr = startAt.atZone(SlotService.VN_ZONE).getHour();
+        if ("MORNING".equalsIgnoreCase(timeSlot)) return hr < 12;
+        if ("AFTERNOON".equalsIgnoreCase(timeSlot)) return hr >= 12 && hr < 18;
+        if ("EVENING".equalsIgnoreCase(timeSlot)) return hr >= 18;
+        return true;
+    }
+
+    private boolean matchesSearch(MatchDtos.MatchDto dto, String q) {
+        return dto.code().toLowerCase().contains(q)
+                || dto.fieldName().toLowerCase().contains(q)
+                || dto.district().toLowerCase().contains(q)
+                || Optional.ofNullable(dto.teamA()).map(t -> t.name().toLowerCase().contains(q)).orElse(false);
+    }
+
+    private Optional<String> trimNonBlank(String value) {
+        return Optional.ofNullable(value).map(String::trim).filter(s -> !s.isBlank());
     }
 }

@@ -9,7 +9,6 @@ import com.velopitch.deposit.domain.PaymentMethod;
 import com.velopitch.deposit.repo.DepositRepository;
 import com.velopitch.deposit.web.DepositDtos;
 import com.velopitch.field.domain.Field;
-import com.velopitch.field.domain.Pitch;
 import com.velopitch.field.repo.FieldRepository;
 import com.velopitch.field.repo.PitchRepository;
 import com.velopitch.match.domain.Match;
@@ -36,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -66,12 +66,11 @@ public class DepositService {
             throw new BusinessException(ErrorCode.MATCH_NOT_OPEN, "Kèo không ở trạng thái chờ thanh toán cọc.");
         }
         Instant now = Instant.now();
-        if (match.getPayDeadlineAt() != null && now.isAfter(match.getPayDeadlineAt())) {
-            throw new BusinessException(ErrorCode.DEPOSIT_EXPIRED);
-        }
+        Optional.ofNullable(match.getPayDeadlineAt())
+                .filter(now::isAfter)
+                .ifPresent(d -> { throw new BusinessException(ErrorCode.DEPOSIT_EXPIRED); });
 
-        List<Deposit> deposits = depositRepository.findByMatchId(match.getId());
-        Deposit myDeposit = deposits.stream()
+        Deposit myDeposit = depositRepository.findByMatchId(match.getId()).stream()
                 .filter(d -> d.getUserId().equals(userId))
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN, "Bạn không thuộc đội tham gia kèo này."));
@@ -83,48 +82,59 @@ public class DepositService {
         String side = myDeposit.getTeamId().equals(match.getTeamAId()) ? "A" : "B";
         String transferNote = "KEO " + match.getCode() + " " + side;
 
-        // Reuse existing active PENDING QR payment request if still valid
-        var existingOpt = paymentRequestRepository.findFirstByDepositIdAndStatusOrderByCreatedAtDesc(
-                myDeposit.getId(), PaymentRequestStatus.PENDING);
-        if (existingOpt.isPresent() && existingOpt.get().getExpiresAt().isAfter(now)) {
-            PaymentRequest pr = existingOpt.get();
-            return new DepositDtos.QrDepositResponse(
-                    pr.getId(), match.getCode(), side, pr.getAmount(), transferNote,
-                    pr.getGatewayOrderCode(), pr.getQrPayload(), pr.getCheckoutUrl(),
-                    pr.getExpiresAt(), now
-            );
-        }
+        PaymentRequest pr = paymentRequestRepository
+                .findFirstByDepositIdAndStatusOrderByCreatedAtDesc(myDeposit.getId(), PaymentRequestStatus.PENDING)
+                .filter(existing -> existing.getExpiresAt().isAfter(now))
+                .orElseGet(() -> createNewDepositPaymentRequest(match, myDeposit, userId, transferNote, now));
 
-        Instant expiresAt = match.getPayDeadlineAt() != null ? match.getPayDeadlineAt() : now.plusSeconds(900);
-        long numericOrderCode = generateNumericOrderCode();
+        return DepositDtos.QrDepositResponse.builder()
+                .paymentRequestId(pr.getId())
+                .matchCode(match.getCode())
+                .teamSide(side)
+                .amount(pr.getAmount())
+                .transferNote(transferNote)
+                .gatewayOrderCode(pr.getGatewayOrderCode())
+                .qrPayload(pr.getQrPayload())
+                .checkoutUrl(pr.getCheckoutUrl())
+                .expiresAt(pr.getExpiresAt())
+                .serverTime(now)
+                .build();
+    }
+
+    private PaymentRequest createNewDepositPaymentRequest(Match match,
+                                                          Deposit myDeposit,
+                                                          UUID userId,
+                                                          String transferNote,
+                                                          Instant now) {
+        Instant expiresAt = Optional.ofNullable(match.getPayDeadlineAt()).orElseGet(() -> now.plusSeconds(900));
         String matchUrl = appProperties.getBaseUrl() + "/keo/" + match.getCode() + "/coc";
-        PaymentGateway.CreateQrResult qr = paymentGateway.createQrPayment(new PaymentGateway.CreateQrRequest(
-                numericOrderCode, myDeposit.getAmount(), transferNote, expiresAt, matchUrl, matchUrl
-        ));
+        PaymentGateway.CreateQrResult qr = paymentGateway.createQrPayment(PaymentGateway.CreateQrRequest.builder()
+                .numericOrderCode(generateNumericOrderCode())
+                .amount(myDeposit.getAmount())
+                .description(transferNote)
+                .expiresAt(expiresAt)
+                .returnUrl(matchUrl)
+                .cancelUrl(matchUrl)
+                .build());
 
-        PaymentRequest pr = new PaymentRequest();
-        pr.setId(UUID.randomUUID());
-        pr.setPurpose(PaymentPurpose.DEPOSIT);
-        pr.setUserId(userId);
-        pr.setMatchId(match.getId());
-        pr.setDepositId(myDeposit.getId());
-        pr.setAmount(myDeposit.getAmount());
-        pr.setGateway(paymentGateway.gatewayName());
-        pr.setGatewayOrderCode(qr.gatewayOrderCode());
-        pr.setQrPayload(qr.qrPayload());
-        pr.setCheckoutUrl(qr.checkoutUrl());
-        pr.setStatus(PaymentRequestStatus.PENDING);
-        pr.setExpiresAt(expiresAt);
-        paymentRequestRepository.save(pr);
+        PaymentRequest pr = paymentRequestRepository.save(PaymentRequest.builder()
+                .id(UUID.randomUUID())
+                .purpose(PaymentPurpose.DEPOSIT)
+                .userId(userId)
+                .matchId(match.getId())
+                .depositId(myDeposit.getId())
+                .amount(myDeposit.getAmount())
+                .gateway(paymentGateway.gatewayName())
+                .gatewayOrderCode(qr.gatewayOrderCode())
+                .qrPayload(qr.qrPayload())
+                .checkoutUrl(qr.checkoutUrl())
+                .status(PaymentRequestStatus.PENDING)
+                .expiresAt(expiresAt)
+                .build());
 
         myDeposit.setPaymentRequestId(pr.getId());
         depositRepository.save(myDeposit);
-
-        return new DepositDtos.QrDepositResponse(
-                pr.getId(), match.getCode(), side, pr.getAmount(), transferNote,
-                pr.getGatewayOrderCode(), pr.getQrPayload(), pr.getCheckoutUrl(),
-                pr.getExpiresAt(), now
-        );
+        return pr;
     }
 
     @Transactional
@@ -135,12 +145,11 @@ public class DepositService {
             throw new BusinessException(ErrorCode.MATCH_NOT_OPEN, "Kèo không còn ở trạng thái chờ cọc.");
         }
         Instant now = Instant.now();
-        if (match.getPayDeadlineAt() != null && now.isAfter(match.getPayDeadlineAt())) {
-            throw new BusinessException(ErrorCode.DEPOSIT_EXPIRED);
-        }
+        Optional.ofNullable(match.getPayDeadlineAt())
+                .filter(now::isAfter)
+                .ifPresent(d -> { throw new BusinessException(ErrorCode.DEPOSIT_EXPIRED); });
 
-        List<Deposit> deposits = depositRepository.findByMatchId(match.getId());
-        Deposit myDeposit = deposits.stream()
+        Deposit myDeposit = depositRepository.findByMatchId(match.getId()).stream()
                 .filter(d -> d.getUserId().equals(userId))
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN, "Bạn không thuộc đội tham gia kèo này."));
@@ -151,7 +160,6 @@ public class DepositService {
             throw new BusinessException(ErrorCode.DEPOSIT_ALREADY_PAID);
         }
 
-        // Atomically debit wallet and credit ESCROW_MATCH_{code}
         ledgerService.debitWallet(
                 userId,
                 lockedDep.getAmount(),
@@ -172,9 +180,6 @@ public class DepositService {
         return match;
     }
 
-    /**
-     * Called by PaymentService when PayOS webhook confirms a valid, on-time DEPOSIT payment.
-     */
     @Transactional
     public void confirmQrDepositPaid(PaymentRequest pr, Instant paidAt) {
         Match match = matchRepository.findByIdForUpdate(pr.getMatchId())
@@ -183,7 +188,6 @@ public class DepositService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
 
         if (lockedDep.getStatus() == DepositStatus.PAID) {
-            // Deposit already paid via wallet or earlier QR -> credit redundant QR cash to user's wallet!
             ledgerService.creditWallet(
                     pr.getUserId(),
                     pr.getAmount(),
@@ -197,7 +201,6 @@ public class DepositService {
             return;
         }
 
-        // Record DR PLATFORM_CASH / CR ESCROW_MATCH_{code}
         ledgerService.postJournal(
                 "DEPOSIT_RECEIVED_QR",
                 match.getId(),
@@ -236,35 +239,32 @@ public class DepositService {
             slot.setStatus(SlotStatus.CONFIRMED);
             slotRepository.save(slot);
 
-            // Reserve 10 owner points when CONFIRMED (if not already reserved on owner-created match)
-            UUID ownerUserId = resolveOwnerUserId(slot);
-            if (match.getPointsReserved() == 0 && ownerUserId != null) {
-                PointsService.ReserveOutcome outcome = pointsService.reservePointsForMatch(
-                        ownerUserId, match.getId(), match.getCode());
-                match.setPointsReserved(outcome.pointsReserved());
+            Optional<UUID> ownerOpt = resolveOwnerUserId(slot);
+            if (match.getPointsReserved() == 0) {
+                ownerOpt.ifPresent(ownerId -> {
+                    PointsService.ReserveOutcome outcome = pointsService.reservePointsForMatch(
+                            ownerId, match.getId(), match.getCode());
+                    match.setPointsReserved(outcome.pointsReserved());
+                });
             }
 
             matchRepository.save(match);
             recordMatchEvent(match.getId(), "CONFIRMED", null, Map.of("pointsReserved", match.getPointsReserved()));
 
-            for (Deposit d : allDeposits) {
-                notificationService.send(
-                        d.getUserId(),
-                        "MATCH_CONFIRMED",
-                        "Chốt kèo thành công mã " + match.getCode(),
-                        "Cả hai đội đã hoàn tất cọc 15%. Số điện thoại đội trưởng đối thủ đã được mở khóa.",
-                        "/keo/" + match.getCode()
-                );
-            }
-            if (ownerUserId != null) {
-                notificationService.send(
-                        ownerUserId,
-                        "MATCH_CONFIRMED",
-                        "Booking mới đã chốt kèo #" + match.getCode(),
-                        "Hai đội đã cọc đủ 15% mỗi bên. Điểm tạm giữ: " + match.getPointsReserved() + " điểm.",
-                        "/chu-san/keo"
-                );
-            }
+            allDeposits.forEach(d -> notificationService.send(
+                    d.getUserId(),
+                    "MATCH_CONFIRMED",
+                    "Chốt kèo thành công mã " + match.getCode(),
+                    "Cả hai đội đã hoàn tất cọc 15%. Số điện thoại đội trưởng đối thủ đã được mở khóa.",
+                    "/keo/" + match.getCode()
+            ));
+            ownerOpt.ifPresent(ownerId -> notificationService.send(
+                    ownerId,
+                    "MATCH_CONFIRMED",
+                    "Booking mới đã chốt kèo #" + match.getCode(),
+                    "Hai đội đã cọc đủ 15% mỗi bên. Điểm tạm giữ: " + match.getPointsReserved() + " điểm.",
+                    "/chu-san/keo"
+            ));
 
             sseService.publish(match.getCode(), "match_confirmed", Map.of(
                     "matchCode", match.getCode(),
@@ -273,7 +273,6 @@ public class DepositService {
                     "at", now.toString()
             ));
         } else {
-            // Notify opponent that this team has paid and is waiting for them
             allDeposits.stream()
                     .filter(d -> !d.getId().equals(paidDeposit.getId()))
                     .forEach(opp -> notificationService.send(
@@ -293,22 +292,17 @@ public class DepositService {
         }
     }
 
-    /**
-     * Executed every 30s by ExpireMatchPaymentJob:
-     * Expires MATCHED matches whose 15-minute payDeadlineAt has passed,
-     * refunds any PAID deposit 100% back to the payer's wallet, and frees the slot.
-     */
     @Transactional
     public int expireOverdueMatchPayments(Instant now) {
-        List<Match> overdue = matchRepository.findByStatusAndPayDeadlineAtBefore(MatchStatus.MATCHED, now);
         int expiredCount = 0;
-        for (Match candidate : overdue) {
-            Match match = matchRepository.findByIdForUpdate(candidate.getId()).orElse(null);
-            if (match == null || match.getStatus() != MatchStatus.MATCHED) continue;
-            if (match.getPayDeadlineAt() == null || !match.getPayDeadlineAt().isBefore(now)) continue;
+        for (Match candidate : matchRepository.findByStatusAndPayDeadlineAtBefore(MatchStatus.MATCHED, now)) {
+            Optional<Match> matchOpt = matchRepository.findByIdForUpdate(candidate.getId())
+                    .filter(m -> m.getStatus() == MatchStatus.MATCHED)
+                    .filter(m -> Optional.ofNullable(m.getPayDeadlineAt()).map(d -> d.isBefore(now)).orElse(false));
+            if (matchOpt.isEmpty()) continue;
 
-            List<Deposit> deposits = depositRepository.findByMatchId(match.getId());
-            for (Deposit dep : deposits) {
+            Match match = matchOpt.get();
+            depositRepository.findByMatchId(match.getId()).forEach(dep -> {
                 Deposit lockedDep = depositRepository.findByIdForUpdate(dep.getId()).orElse(dep);
                 if (lockedDep.getStatus() == DepositStatus.PAID) {
                     ledgerService.creditWallet(
@@ -334,30 +328,24 @@ public class DepositService {
                     lockedDep.setStatus(DepositStatus.EXPIRED);
                     depositRepository.save(lockedDep);
                 }
-            }
+            });
 
-            // Expire pending QR payment requests
-            List<PaymentRequest> pendingReqs = paymentRequestRepository.findByMatchIdAndStatus(
-                    match.getId(), PaymentRequestStatus.PENDING);
-            for (PaymentRequest pr : pendingReqs) {
-                pr.setStatus(PaymentRequestStatus.EXPIRED);
-                paymentRequestRepository.save(pr);
-            }
+            paymentRequestRepository.findByMatchIdAndStatus(match.getId(), PaymentRequestStatus.PENDING)
+                    .forEach(pr -> {
+                        pr.setStatus(PaymentRequestStatus.EXPIRED);
+                        paymentRequestRepository.save(pr);
+                    });
 
-            // Free slot back to OPEN and release any owner reserved points
-            Slot slot = slotRepository.findByIdForUpdate(match.getSlotId()).orElse(null);
-            if (slot != null) {
+            slotRepository.findByIdForUpdate(match.getSlotId()).ifPresent(slot -> {
                 if (match.getPointsReserved() > 0) {
-                    UUID ownerUserId = resolveOwnerUserId(slot);
-                    if (ownerUserId != null) {
-                        pointsService.releaseReservedPoints(ownerUserId, match.getId(), match.getCode(), match.getPointsReserved());
-                    }
+                    resolveOwnerUserId(slot).ifPresent(ownerId ->
+                            pointsService.releaseReservedPoints(ownerId, match.getId(), match.getCode(), match.getPointsReserved()));
                     match.setPointsReserved(0);
                 }
                 slot.setStatus(SlotStatus.OPEN);
                 slot.setMatchId(null);
                 slotRepository.save(slot);
-            }
+            });
 
             match.setStatus(MatchStatus.EXPIRED);
             matchRepository.save(match);
@@ -373,26 +361,24 @@ public class DepositService {
         return expiredCount;
     }
 
-    private UUID resolveOwnerUserId(Slot slot) {
-        Pitch pitch = pitchRepository.findById(slot.getPitchId()).orElse(null);
-        if (pitch == null) return null;
-        Field field = fieldRepository.findById(pitch.getFieldId()).orElse(null);
-        return field != null ? field.getOwnerUserId() : null;
+    private Optional<UUID> resolveOwnerUserId(Slot slot) {
+        return pitchRepository.findById(slot.getPitchId())
+                .flatMap(p -> fieldRepository.findById(p.getFieldId()))
+                .map(Field::getOwnerUserId);
     }
 
     private void recordMatchEvent(UUID matchId, String type, UUID actorId, Map<String, Object> payload) {
-        MatchEvent ev = new MatchEvent();
-        ev.setId(UUID.randomUUID());
-        ev.setMatchId(matchId);
-        ev.setType(type);
-        ev.setActorUserId(actorId);
-        ev.setPayload(payload);
-        ev.setAt(Instant.now());
-        matchEventRepository.save(ev);
+        matchEventRepository.save(MatchEvent.builder()
+                .id(UUID.randomUUID())
+                .matchId(matchId)
+                .type(type)
+                .actorUserId(actorId)
+                .payload(payload)
+                .at(Instant.now())
+                .build());
     }
 
     public static long generateNumericOrderCode() {
-        // PayOS requires positive integer <= 9007199254740991
         long epochPart = (Instant.now().toEpochMilli() % 1_000_000_000L) * 1000L;
         return epochPart + ThreadLocalRandom.current().nextInt(100, 999);
     }

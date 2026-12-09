@@ -11,6 +11,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -31,7 +32,7 @@ public class MatchController {
             @RequestParam(required = false) MatchStatus status,
             @RequestParam(required = false) String search,
             Authentication auth) {
-        UUID viewerId = auth != null ? UUID.fromString(auth.getName()) : null;
+        UUID viewerId = Optional.ofNullable(auth).map(Authentication::getName).map(UUID::fromString).orElse(null);
         return matchService.listMatches(district, pitchType, date, timeSlot, maxPrice, split, status, search, viewerId);
     }
 
@@ -42,7 +43,7 @@ public class MatchController {
 
     @GetMapping("/matches/{code}")
     public MatchDtos.MatchDto getMatch(@PathVariable String code, Authentication auth) {
-        UUID viewerId = auth != null ? UUID.fromString(auth.getName()) : null;
+        UUID viewerId = Optional.ofNullable(auth).map(Authentication::getName).map(UUID::fromString).orElse(null);
         return matchService.getMatchByCode(code, viewerId);
     }
 
@@ -70,11 +71,9 @@ public class MatchController {
     public MatchDtos.MatchDto cancelMatch(@PathVariable String code,
                                           @RequestBody(required = false) MatchDtos.CancelMatchRequest req,
                                           Authentication auth) {
-        String reason = req != null ? req.reason() : null;
+        String reason = Optional.ofNullable(req).map(MatchDtos.CancelMatchRequest::reason).orElse(null);
         return matchService.cancelMatch(code, UUID.fromString(auth.getName()), reason);
     }
-
-    // ---- Owner Match Endpoints ----
 
     @GetMapping("/owner/matches")
     public List<MatchDtos.MatchDto> listOwnerMatches(Authentication auth) {

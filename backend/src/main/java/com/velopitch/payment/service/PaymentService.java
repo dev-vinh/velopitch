@@ -19,6 +19,7 @@ import com.velopitch.points.domain.PointPackage;
 import com.velopitch.points.repo.PointPackageRepository;
 import com.velopitch.points.service.PointsService;
 import com.velopitch.wallet.service.LedgerService;
+import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -28,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -46,8 +48,10 @@ public class PaymentService {
     private final NotificationService notificationService;
     private final AppProperties appProperties;
 
+    @Builder
     public record WebhookProcessResult(String result, boolean duplicate) {}
 
+    @Builder
     public record PointPurchaseQrDto(
             UUID paymentRequestId,
             UUID packageId,
@@ -68,84 +72,80 @@ public class PaymentService {
 
         Instant expiresAt = Instant.now().plusSeconds(900);
         long orderCode = DepositService.generateNumericOrderCode();
-        String desc = "DIEM " + pkg.getPoints() + " " + String.valueOf(orderCode).substring(Math.max(0, String.valueOf(orderCode).length() - 6));
+        String orderStr = String.valueOf(orderCode);
+        String desc = "DIEM " + pkg.getPoints() + " " + orderStr.substring(Math.max(0, orderStr.length() - 6));
         String returnUrl = appProperties.getBaseUrl() + "/chu-san/diem";
 
-        PaymentGateway.CreateQrResult qr = paymentGateway.createQrPayment(
-                new PaymentGateway.CreateQrRequest(orderCode, pkg.getPrice(), desc, expiresAt, returnUrl, returnUrl));
+        PaymentGateway.CreateQrResult qr = paymentGateway.createQrPayment(PaymentGateway.CreateQrRequest.builder()
+                .numericOrderCode(orderCode)
+                .amount(pkg.getPrice())
+                .description(desc)
+                .expiresAt(expiresAt)
+                .returnUrl(returnUrl)
+                .cancelUrl(returnUrl)
+                .build());
 
-        PaymentRequest pr = new PaymentRequest();
-        pr.setId(UUID.randomUUID());
-        pr.setPurpose(PaymentPurpose.BUY_POINTS);
-        pr.setUserId(ownerUserId);
-        pr.setPointsPackageId(pkg.getId());
-        pr.setAmount(pkg.getPrice());
-        pr.setGateway(paymentGateway.gatewayName());
-        pr.setGatewayOrderCode(qr.gatewayOrderCode());
-        pr.setQrPayload(qr.qrPayload());
-        pr.setCheckoutUrl(qr.checkoutUrl());
-        pr.setStatus(PaymentRequestStatus.PENDING);
-        pr.setExpiresAt(expiresAt);
-        paymentRequestRepository.save(pr);
+        PaymentRequest pr = paymentRequestRepository.save(PaymentRequest.builder()
+                .id(UUID.randomUUID())
+                .purpose(PaymentPurpose.BUY_POINTS)
+                .userId(ownerUserId)
+                .pointsPackageId(pkg.getId())
+                .amount(pkg.getPrice())
+                .gateway(paymentGateway.gatewayName())
+                .gatewayOrderCode(qr.gatewayOrderCode())
+                .qrPayload(qr.qrPayload())
+                .checkoutUrl(qr.checkoutUrl())
+                .status(PaymentRequestStatus.PENDING)
+                .expiresAt(expiresAt)
+                .build());
 
-        return new PointPurchaseQrDto(
-                pr.getId(), pkg.getId(), pkg.getName(), pkg.getPoints(),
-                pkg.getPrice(), pr.getGatewayOrderCode(), pr.getQrPayload(),
-                pr.getCheckoutUrl(), pr.getExpiresAt()
-        );
+        return PointPurchaseQrDto.builder()
+                .paymentRequestId(pr.getId())
+                .packageId(pkg.getId())
+                .packageName(pkg.getName())
+                .points(pkg.getPoints())
+                .amount(pkg.getPrice())
+                .gatewayOrderCode(pr.getGatewayOrderCode())
+                .qrPayload(pr.getQrPayload())
+                .checkoutUrl(pr.getCheckoutUrl())
+                .expiresAt(pr.getExpiresAt())
+                .build();
     }
 
-    /**
-     * Idempotent PayOS webhook processor:
-     * 1. Verifies HMAC-SHA256 signature.
-     * 2. Deduplicates via webhook_events unique (gateway, gateway_txn_id).
-     * 3. Detects amount mismatch -> SUSPICIOUS + suspense journal.
-     * 4. Detects late payment after 15-min window -> credits payer wallet so funds are never lost.
-     * 5. Routes valid DEPOSIT -> DepositService and valid BUY_POINTS -> PointsService.
-     */
     @Transactional
     public WebhookProcessResult handlePayOsWebhook(Map<String, Object> rawBody,
                                                    Map<String, Object> data,
                                                    String signature) {
         String gateway = paymentGateway.gatewayName();
-        boolean sigOk = paymentGateway.verifyWebhookSignature(data, signature);
-
-        String txnId = data != null && data.get("reference") != null
-                ? String.valueOf(data.get("reference"))
-                : "NO_REF_" + UUID.randomUUID();
-
-        if (!sigOk) {
+        if (!paymentGateway.verifyWebhookSignature(data, signature)) {
             saveWebhookEvent(gateway, "INVALID_" + UUID.randomUUID(), rawBody, false, "INVALID_SIGNATURE");
             throw new BusinessException(ErrorCode.UNAUTHENTICATED, "Chữ ký webhook PayOS không hợp lệ.");
         }
 
-        // Idempotency check
+        String txnId = Optional.ofNullable(data)
+                .map(d -> d.get("reference"))
+                .map(String::valueOf)
+                .orElseGet(() -> "NO_REF_" + UUID.randomUUID());
+
         if (webhookEventRepository.existsByGatewayAndGatewayTxnId(gateway, txnId)) {
-            return new WebhookProcessResult("DUPLICATE_IGNORED", true);
+            return WebhookProcessResult.builder().result("DUPLICATE_IGNORED").duplicate(true).build();
         }
 
         WebhookEvent event = saveWebhookEvent(gateway, txnId, rawBody, true, "PROCESSING");
-
-        String orderCode = data.get("orderCode") != null ? String.valueOf(data.get("orderCode")) : "";
+        String orderCode = Optional.ofNullable(data.get("orderCode")).map(String::valueOf).orElse("");
         long paidAmount = parseLong(data.get("amount"));
         Instant now = Instant.now();
 
-        PaymentRequest pr = paymentRequestRepository.findByGatewayOrderCodeForUpdate(orderCode).orElse(null);
-        if (pr == null) {
-            event.setResult("ORDER_NOT_FOUND");
-            event.setProcessedAt(now);
-            webhookEventRepository.save(event);
-            return new WebhookProcessResult("ORDER_NOT_FOUND", false);
+        Optional<PaymentRequest> prOpt = paymentRequestRepository.findByGatewayOrderCodeForUpdate(orderCode);
+        if (prOpt.isEmpty()) {
+            return finalizeWebhook(event, "ORDER_NOT_FOUND", false, now);
         }
 
+        PaymentRequest pr = prOpt.get();
         if (pr.getStatus() == PaymentRequestStatus.PAID) {
-            event.setResult("ALREADY_PAID");
-            event.setProcessedAt(now);
-            webhookEventRepository.save(event);
-            return new WebhookProcessResult("ALREADY_PAID", true);
+            return finalizeWebhook(event, "ALREADY_PAID", true, now);
         }
 
-        // Amount mismatch -> mark SUSPICIOUS and hold in SUSPENSE_SUSPICIOUS for Admin review
         if (paidAmount != pr.getAmount()) {
             pr.setStatus(PaymentRequestStatus.SUSPICIOUS);
             paymentRequestRepository.save(pr);
@@ -163,27 +163,24 @@ public class PaymentService {
                         )
                 );
             }
-
-            event.setResult("AMOUNT_MISMATCH_SUSPICIOUS");
-            event.setProcessedAt(now);
-            webhookEventRepository.save(event);
-            return new WebhookProcessResult("AMOUNT_MISMATCH_SUSPICIOUS", false);
+            return finalizeWebhook(event, "AMOUNT_MISMATCH_SUSPICIOUS", false, now);
         }
 
-        // Check if deposit arrived AFTER 15-minute expiration or match is no longer MATCHED
         if (pr.getPurpose() == PaymentPurpose.DEPOSIT) {
-            Match match = pr.getMatchId() != null ? matchRepository.findById(pr.getMatchId()).orElse(null) : null;
+            boolean matchStillMatched = Optional.ofNullable(pr.getMatchId())
+                    .flatMap(matchRepository::findById)
+                    .map(Match::getStatus)
+                    .map(MatchStatus.MATCHED::equals)
+                    .orElse(false);
             boolean expired = pr.getStatus() == PaymentRequestStatus.EXPIRED
                     || pr.getExpiresAt().isBefore(now)
-                    || match == null
-                    || match.getStatus() != MatchStatus.MATCHED;
+                    || !matchStillMatched;
+
+            pr.setStatus(PaymentRequestStatus.PAID);
+            pr.setPaidAt(now);
+            paymentRequestRepository.save(pr);
 
             if (expired) {
-                pr.setStatus(PaymentRequestStatus.PAID);
-                pr.setPaidAt(now);
-                paymentRequestRepository.save(pr);
-
-                // Credit directly to user's wallet so player never loses late payment
                 ledgerService.creditWallet(
                         pr.getUserId(),
                         paidAmount,
@@ -201,25 +198,13 @@ public class PaymentService {
                         "Giao dịch đến sau khi hết hạn 15 phút, hệ thống đã cộng đủ " + paidAmount + "đ vào Ví VeloPitch của bạn.",
                         "/vi"
                 );
-
-                event.setResult("LATE_CREDITED_WALLET");
-                event.setProcessedAt(now);
-                webhookEventRepository.save(event);
-                return new WebhookProcessResult("LATE_CREDITED_WALLET", false);
+                return finalizeWebhook(event, "LATE_CREDITED_WALLET", false, now);
             }
 
-            pr.setStatus(PaymentRequestStatus.PAID);
-            pr.setPaidAt(now);
-            paymentRequestRepository.save(pr);
             depositService.confirmQrDepositPaid(pr, now);
-
-            event.setResult("DEPOSIT_CONFIRMED");
-            event.setProcessedAt(now);
-            webhookEventRepository.save(event);
-            return new WebhookProcessResult("DEPOSIT_CONFIRMED", false);
+            return finalizeWebhook(event, "DEPOSIT_CONFIRMED", false, now);
         }
 
-        // BUY_POINTS flow
         pr.setStatus(PaymentRequestStatus.PAID);
         pr.setPaidAt(now);
         paymentRequestRepository.save(pr);
@@ -232,11 +217,14 @@ public class PaymentService {
                 "Gói điểm đã được cộng vào tài khoản Chủ sân của bạn.",
                 "/chu-san/diem"
         );
+        return finalizeWebhook(event, "POINTS_CREDITED", false, now);
+    }
 
-        event.setResult("POINTS_CREDITED");
+    private WebhookProcessResult finalizeWebhook(WebhookEvent event, String result, boolean duplicate, Instant now) {
+        event.setResult(result);
         event.setProcessedAt(now);
         webhookEventRepository.save(event);
-        return new WebhookProcessResult("POINTS_CREDITED", false);
+        return WebhookProcessResult.builder().result(result).duplicate(duplicate).build();
     }
 
     private WebhookEvent saveWebhookEvent(String gateway,
@@ -244,14 +232,15 @@ public class PaymentService {
                                           Map<String, Object> rawBody,
                                           boolean signatureOk,
                                           String result) {
-        WebhookEvent ev = new WebhookEvent();
-        ev.setId(UUID.randomUUID());
-        ev.setGateway(gateway);
-        ev.setGatewayTxnId(txnId);
-        ev.setRawBody(rawBody != null ? rawBody : Map.of());
-        ev.setSignatureOk(signatureOk);
-        ev.setResult(result);
-        ev.setCreatedAt(Instant.now());
+        WebhookEvent ev = WebhookEvent.builder()
+                .id(UUID.randomUUID())
+                .gateway(gateway)
+                .gatewayTxnId(txnId)
+                .rawBody(Optional.ofNullable(rawBody).orElseGet(Map::of))
+                .signatureOk(signatureOk)
+                .result(result)
+                .createdAt(Instant.now())
+                .build();
         try {
             return webhookEventRepository.saveAndFlush(ev);
         } catch (DataIntegrityViolationException ex) {
@@ -260,12 +249,15 @@ public class PaymentService {
     }
 
     private long parseLong(Object raw) {
-        if (raw == null) return 0L;
-        if (raw instanceof Number n) return n.longValue();
-        try {
-            return Long.parseLong(String.valueOf(raw).trim());
-        } catch (NumberFormatException ex) {
-            return 0L;
-        }
+        return Optional.ofNullable(raw)
+                .map(val -> {
+                    if (val instanceof Number n) return n.longValue();
+                    try {
+                        return Long.parseLong(String.valueOf(val).trim());
+                    } catch (NumberFormatException ex) {
+                        return 0L;
+                    }
+                })
+                .orElse(0L);
     }
 }

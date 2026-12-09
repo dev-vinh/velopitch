@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/webhooks")
@@ -16,10 +17,13 @@ public class PayOsWebhookController {
     @SuppressWarnings("unchecked")
     @PostMapping("/payos")
     public Map<String, Object> receivePayOsWebhook(@RequestBody Map<String, Object> body) {
-        Map<String, Object> data = body.get("data") instanceof Map<?, ?> m
-                ? (Map<String, Object>) m
-                : Map.of();
-        String signature = body.get("signature") != null ? String.valueOf(body.get("signature")) : "";
+        Map<String, Object> data = Optional.ofNullable(body.get("data"))
+                .filter(Map.class::isInstance)
+                .map(m -> (Map<String, Object>) m)
+                .orElse(Map.of());
+        String signature = Optional.ofNullable(body.get("signature"))
+                .map(String::valueOf)
+                .orElse("");
 
         PaymentService.WebhookProcessResult res = paymentService.handlePayOsWebhook(body, data, signature);
         return Map.of(
