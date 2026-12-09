@@ -14,6 +14,7 @@ import com.velopitch.points.service.PointsService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -37,6 +39,7 @@ public class AdminOwnerController {
 
     public record RejectOwnerRequest(@NotBlank String reason) {}
 
+    @Builder
     public record OwnerApplicationDto(
             UUID userId,
             String fullName,
@@ -129,19 +132,19 @@ public class AdminOwnerController {
     }
 
     private OwnerApplicationDto toDto(OwnerProfile p) {
-        User u = userRepository.findById(p.getUserId()).orElse(null);
-        return new OwnerApplicationDto(
-                p.getUserId(),
-                u != null ? u.getFullName() : "",
-                u != null ? u.getEmail() : "",
-                u != null && u.getPhone() != null ? u.getPhone() : "",
-                p.getBusinessName(),
-                p.getAddress(),
-                p.getTaxCode(),
-                p.getApprovalStatus().name(),
-                p.getRejectReason(),
-                p.getApprovedAt(),
-                p.getCreatedAt()
-        );
+        Optional<User> userOpt = userRepository.findById(p.getUserId());
+        return OwnerApplicationDto.builder()
+                .userId(p.getUserId())
+                .fullName(userOpt.map(User::getFullName).orElse(""))
+                .email(userOpt.map(User::getEmail).orElse(""))
+                .phone(userOpt.map(User::getPhone).orElse(""))
+                .businessName(p.getBusinessName())
+                .address(p.getAddress())
+                .taxCode(p.getTaxCode())
+                .approvalStatus(p.getApprovalStatus().name())
+                .rejectReason(p.getRejectReason())
+                .approvedAt(p.getApprovedAt())
+                .createdAt(p.getCreatedAt())
+                .build();
     }
 }

@@ -2,7 +2,6 @@ package com.velopitch.wallet.service;
 
 import com.velopitch.identity.domain.User;
 import com.velopitch.identity.repo.UserRepository;
-import com.velopitch.wallet.domain.LedgerAccount;
 import com.velopitch.wallet.domain.WithdrawalRequest;
 import com.velopitch.wallet.domain.WithdrawalStatus;
 import com.velopitch.wallet.repo.LedgerAccountRepository;
@@ -16,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -33,10 +33,7 @@ public class WalletService {
         long balance = ledgerService.getWalletBalance(userId);
 
         List<WalletDtos.WalletTransactionDto> transactions = new ArrayList<>();
-        LedgerAccount walletAcc = ledgerAccountRepository.findByCode(LedgerService.walletAccountCode(userId))
-                .orElse(null);
-
-        if (walletAcc != null) {
+        ledgerAccountRepository.findByCode(LedgerService.walletAccountCode(userId)).ifPresent(walletAcc -> {
             String sql = """
                     SELECT j.id, j.kind, j.description, j.posted_at, l.debit, l.credit, m.code AS match_code
                     FROM ledger_lines l
@@ -51,35 +48,41 @@ public class WalletService {
                 long credit = rs.getLong("credit");
                 // Wallet is a LIABILITY account: credit increases balance (+), debit decreases balance (-)
                 long signedAmount = credit > 0 ? credit : -debit;
-                Timestamp postedAt = rs.getTimestamp("posted_at");
-                transactions.add(new WalletDtos.WalletTransactionDto(
-                        UUID.fromString(rs.getString("id")),
-                        rs.getString("kind"),
-                        signedAmount,
-                        rs.getString("description"),
-                        rs.getString("match_code"),
-                        postedAt != null ? postedAt.toInstant() : null
-                ));
+                transactions.add(WalletDtos.WalletTransactionDto.builder()
+                        .id(UUID.fromString(rs.getString("id")))
+                        .kind(rs.getString("kind"))
+                        .amount(signedAmount)
+                        .description(rs.getString("description"))
+                        .matchCode(rs.getString("match_code"))
+                        .createdAt(Optional.ofNullable(rs.getTimestamp("posted_at"))
+                                .map(Timestamp::toInstant)
+                                .orElse(null))
+                        .build());
             }, walletAcc.getId());
-        }
+        });
 
-        User user = userRepository.findById(userId).orElse(null);
+        Optional<User> userOpt = userRepository.findById(userId);
         List<WalletDtos.WithdrawalDto> withdrawals = withdrawalRepository.findByUserIdOrderByCreatedAtDesc(userId)
                 .stream()
-                .map(w -> toWithdrawalDto(w, user))
+                .map(w -> toWithdrawalDto(w, userOpt))
                 .toList();
 
-        return new WalletDtos.WalletSummaryDto(balance, transactions, withdrawals);
+        return WalletDtos.WalletSummaryDto.builder()
+                .balance(balance)
+                .transactions(transactions)
+                .withdrawals(withdrawals)
+                .build();
     }
 
     @Transactional
     public WalletDtos.WithdrawalDto requestWithdrawal(UUID userId, WalletDtos.CreateWithdrawalRequest req) {
-        WithdrawalRequest wr = new WithdrawalRequest();
-        wr.setId(UUID.randomUUID());
-        wr.setUserId(userId);
-        wr.setAmount(req.amount());
-        wr.setBankInfo(req.bankInfo().trim());
-        wr.setStatus(WithdrawalStatus.REQUESTED);
+        WithdrawalRequest wr = WithdrawalRequest.builder()
+                .id(UUID.randomUUID())
+                .userId(userId)
+                .amount(req.amount())
+                .bankInfo(req.bankInfo().trim())
+                .status(WithdrawalStatus.REQUESTED)
+                .build();
         withdrawalRepository.save(wr);
 
         // Immediately hold funds in WITHDRAWAL_HOLD inside the same transaction to prevent double-withdrawal
@@ -94,22 +97,21 @@ public class WalletService {
                 "Yêu cầu rút tiền về " + wr.getBankInfo()
         );
 
-        User user = userRepository.findById(userId).orElse(null);
-        return toWithdrawalDto(wr, user);
+        return toWithdrawalDto(wr, userRepository.findById(userId));
     }
 
-    public WalletDtos.WithdrawalDto toWithdrawalDto(WithdrawalRequest w, User user) {
-        return new WalletDtos.WithdrawalDto(
-                w.getId(),
-                w.getUserId(),
-                user != null ? user.getFullName() : "",
-                user != null ? user.getEmail() : "",
-                w.getAmount(),
-                w.getBankInfo(),
-                w.getStatus().name(),
-                w.getNote(),
-                w.getHandledAt(),
-                w.getCreatedAt()
-        );
+    public WalletDtos.WithdrawalDto toWithdrawalDto(WithdrawalRequest w, Optional<User> userOpt) {
+        return WalletDtos.WithdrawalDto.builder()
+                .id(w.getId())
+                .userId(w.getUserId())
+                .userName(userOpt.map(User::getFullName).orElse(""))
+                .userEmail(userOpt.map(User::getEmail).orElse(""))
+                .amount(w.getAmount())
+                .bankInfo(w.getBankInfo())
+                .status(w.getStatus().name())
+                .note(w.getNote())
+                .handledAt(w.getHandledAt())
+                .createdAt(w.getCreatedAt())
+                .build();
     }
 }

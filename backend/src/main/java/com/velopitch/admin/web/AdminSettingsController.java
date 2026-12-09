@@ -44,11 +44,8 @@ public class AdminSettingsController {
             String val = entry.getValue();
             if (key == null || key.isBlank() || val == null) continue;
 
-            SystemSetting setting = settingRepository.findById(key).orElseGet(() -> {
-                SystemSetting s = new SystemSetting();
-                s.setKey(key);
-                return s;
-            });
+            SystemSetting setting = settingRepository.findById(key)
+                    .orElseGet(() -> SystemSetting.builder().key(key).build());
             before.put(key, setting.getValue());
             setting.setValue(val.trim());
             setting.setUpdatedBy(adminId);

@@ -134,23 +134,25 @@ public class LedgerService {
             throw new IllegalStateException("Unbalanced ledger journal: debit=" + totalDebit + ", credit=" + totalCredit);
         }
 
-        LedgerJournal journal = new LedgerJournal();
-        journal.setId(UUID.randomUUID());
-        journal.setKind(kind);
-        journal.setMatchId(matchId);
-        journal.setReferenceType(referenceType);
-        journal.setReferenceId(referenceId);
-        journal.setDescription(description);
-        journal.setPostedAt(Instant.now());
+        LedgerJournal journal = LedgerJournal.builder()
+                .id(UUID.randomUUID())
+                .kind(kind)
+                .matchId(matchId)
+                .referenceType(referenceType)
+                .referenceId(referenceId)
+                .description(description)
+                .postedAt(Instant.now())
+                .build();
         journalRepository.save(journal);
 
         for (LineSpec spec : lines) {
-            LedgerLine line = new LedgerLine();
-            line.setId(UUID.randomUUID());
-            line.setJournalId(journal.getId());
-            line.setAccountId(spec.account().getId());
-            line.setDebit(spec.debit());
-            line.setCredit(spec.credit());
+            LedgerLine line = LedgerLine.builder()
+                    .id(UUID.randomUUID())
+                    .journalId(journal.getId())
+                    .accountId(spec.account().getId())
+                    .debit(spec.debit())
+                    .credit(spec.credit())
+                    .build();
             lineRepository.save(line);
         }
 

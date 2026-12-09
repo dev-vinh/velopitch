@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -18,16 +19,17 @@ public class NotificationService {
 
     @Transactional
     public void send(UUID userId, String type, String title, String body, String link) {
-        if (userId == null) return;
-        Notification n = new Notification();
-        n.setId(UUID.randomUUID());
-        n.setUserId(userId);
-        n.setType(type);
-        n.setTitle(title);
-        n.setBody(body);
-        n.setLink(link);
-        n.setCreatedAt(Instant.now());
-        notificationRepository.save(n);
+        Optional.ofNullable(userId).ifPresent(uid -> notificationRepository.save(
+                Notification.builder()
+                        .id(UUID.randomUUID())
+                        .userId(uid)
+                        .type(type)
+                        .title(title)
+                        .body(body)
+                        .link(link)
+                        .createdAt(Instant.now())
+                        .build()
+        ));
     }
 
     @Transactional(readOnly = true)

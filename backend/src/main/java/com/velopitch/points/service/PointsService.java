@@ -9,6 +9,7 @@ import com.velopitch.points.repo.PointPackageRepository;
 import com.velopitch.points.repo.PointTransactionRepository;
 import com.velopitch.slot.service.SlotService;
 import com.velopitch.wallet.service.LedgerService;
+import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -32,6 +33,7 @@ public class PointsService {
     private final LedgerService ledgerService;
     private final JdbcTemplate jdbcTemplate;
 
+    @Builder
     public record ReserveOutcome(int pointsReserved, int fromFree, int fromPaid) {}
 
     public LocalDate currentMonthStartVn() {
@@ -111,7 +113,11 @@ public class PointsService {
 
         recordTx(ownerUserId, PointTxType.RESERVE, -required, -fromFree, -fromPaid, matchId, null,
                 "Tạm giữ " + required + " điểm cho kèo " + matchCode);
-        return new ReserveOutcome(required, fromFree, fromPaid);
+        return ReserveOutcome.builder()
+                .pointsReserved(required)
+                .fromFree(fromFree)
+                .fromPaid(fromPaid)
+                .build();
     }
 
     /**
@@ -192,17 +198,17 @@ public class PointsService {
                           UUID matchId,
                           UUID paymentRequestId,
                           String note) {
-        PointTransaction tx = new PointTransaction();
-        tx.setId(UUID.randomUUID());
-        tx.setOwnerUserId(ownerUserId);
-        tx.setType(type);
-        tx.setPoints(points);
-        tx.setFromFree(fromFree);
-        tx.setFromPaid(fromPaid);
-        tx.setMatchId(matchId);
-        tx.setPaymentRequestId(paymentRequestId);
-        tx.setNote(note);
-        tx.setCreatedAt(Instant.now());
-        txRepository.save(tx);
+        txRepository.save(PointTransaction.builder()
+                .id(UUID.randomUUID())
+                .ownerUserId(ownerUserId)
+                .type(type)
+                .points(points)
+                .fromFree(fromFree)
+                .fromPaid(fromPaid)
+                .matchId(matchId)
+                .paymentRequestId(paymentRequestId)
+                .note(note)
+                .createdAt(Instant.now())
+                .build());
     }
 }

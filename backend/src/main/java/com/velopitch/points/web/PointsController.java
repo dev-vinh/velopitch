@@ -9,6 +9,7 @@ import com.velopitch.points.repo.PointTransactionRepository;
 import com.velopitch.points.service.PointsService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -32,8 +33,10 @@ public class PointsController {
 
     public record PurchasePointsRequest(@NotNull UUID packageId) {}
 
+    @Builder
     public record PointPackageDto(UUID id, String name, int points, long price, boolean isActive) {}
 
+    @Builder
     public record PointTxDto(
             UUID id,
             String type,
@@ -45,6 +48,7 @@ public class PointsController {
             Instant createdAt
     ) {}
 
+    @Builder
     public record OwnerPointsSummaryDto(
             int freePoints,
             int paidPoints,
@@ -60,24 +64,36 @@ public class PointsController {
         UUID ownerUserId = UUID.fromString(auth.getName());
         PointAccount acc = pointsService.getOrInitAccountForUpdate(ownerUserId);
         List<PointPackageDto> pkgs = packageRepository.findByActiveTrueOrderByPointsAsc().stream()
-                .map(p -> new PointPackageDto(p.getId(), p.getName(), p.getPoints(), p.getPrice(), p.isActive()))
+                .map(p -> PointPackageDto.builder()
+                        .id(p.getId())
+                        .name(p.getName())
+                        .points(p.getPoints())
+                        .price(p.getPrice())
+                        .isActive(p.isActive())
+                        .build())
                 .toList();
         List<PointTxDto> txs = txRepository.findTop100ByOwnerUserIdOrderByCreatedAtDesc(ownerUserId).stream()
-                .map(tx -> new PointTxDto(
-                        tx.getId(), tx.getType().name(), tx.getPoints(),
-                        tx.getFromFree(), tx.getFromPaid(), tx.getMatchId(),
-                        tx.getNote(), tx.getCreatedAt()))
+                .map(tx -> PointTxDto.builder()
+                        .id(tx.getId())
+                        .type(tx.getType().name())
+                        .points(tx.getPoints())
+                        .fromFree(tx.getFromFree())
+                        .fromPaid(tx.getFromPaid())
+                        .matchId(tx.getMatchId())
+                        .note(tx.getNote())
+                        .createdAt(tx.getCreatedAt())
+                        .build())
                 .toList();
 
-        return new OwnerPointsSummaryDto(
-                acc.getFreePoints(),
-                acc.getPaidPoints(),
-                acc.getReservedPoints(),
-                acc.getAvailablePoints(),
-                acc.getFreeResetMonth().format(MONTH_FMT),
-                pkgs,
-                txs
-        );
+        return OwnerPointsSummaryDto.builder()
+                .freePoints(acc.getFreePoints())
+                .paidPoints(acc.getPaidPoints())
+                .reservedPoints(acc.getReservedPoints())
+                .availablePoints(acc.getAvailablePoints())
+                .freeResetMonth(acc.getFreeResetMonth().format(MONTH_FMT))
+                .packages(pkgs)
+                .transactions(txs)
+                .build();
     }
 
     @PostMapping("/purchase")

@@ -25,6 +25,7 @@ import com.velopitch.wallet.service.LedgerService;
 import com.velopitch.wallet.service.WalletService;
 import com.velopitch.wallet.web.WalletDtos;
 import jakarta.servlet.http.HttpServletRequest;
+import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @RestController
@@ -56,9 +58,13 @@ public class AdminFinanceController {
     public record HandleWithdrawalRequest(String note) {}
     public record ResolveSuspiciousRequest(PaymentRequestStatus status, Long creditAmount, String note) {}
 
+    @Builder
     public record LedgerLineDto(UUID id, String accountCode, String accountType, long debit, long credit) {}
+
+    @Builder
     public record LedgerJournalDto(UUID id, String kind, String matchCode, String description, Instant postedAt, List<LedgerLineDto> lines) {}
 
+    @Builder
     public record SuspiciousPaymentDto(
             UUID id,
             String purpose,
@@ -82,20 +88,28 @@ public class AdminFinanceController {
     public List<LedgerJournalDto> listLedgerJournals() {
         List<LedgerJournal> journals = journalRepository.findTop100ByOrderByPostedAtDesc();
         return journals.stream().map(j -> {
-            String matchCode = j.getMatchId() != null
-                    ? matchRepository.findById(j.getMatchId()).map(Match::getCode).orElse(null)
-                    : null;
+            String matchCode = Optional.ofNullable(j.getMatchId())
+                    .flatMap(matchRepository::findById)
+                    .map(Match::getCode)
+                    .orElse(null);
             List<LedgerLineDto> lines = lineRepository.findByJournalId(j.getId()).stream().map(l -> {
-                LedgerAccount acc = accountRepository.findById(l.getAccountId()).orElse(null);
-                return new LedgerLineDto(
-                        l.getId(),
-                        acc != null ? acc.getCode() : l.getAccountId().toString(),
-                        acc != null ? acc.getType().name() : "LIABILITY",
-                        l.getDebit(),
-                        l.getCredit()
-                );
+                Optional<LedgerAccount> accOpt = accountRepository.findById(l.getAccountId());
+                return LedgerLineDto.builder()
+                        .id(l.getId())
+                        .accountCode(accOpt.map(LedgerAccount::getCode).orElseGet(() -> l.getAccountId().toString()))
+                        .accountType(accOpt.map(a -> a.getType().name()).orElse("LIABILITY"))
+                        .debit(l.getDebit())
+                        .credit(l.getCredit())
+                        .build();
             }).toList();
-            return new LedgerJournalDto(j.getId(), j.getKind(), matchCode, j.getDescription(), j.getPostedAt(), lines);
+            return LedgerJournalDto.builder()
+                    .id(j.getId())
+                    .kind(j.getKind())
+                    .matchCode(matchCode)
+                    .description(j.getDescription())
+                    .postedAt(j.getPostedAt())
+                    .lines(lines)
+                    .build();
         }).toList();
     }
 
@@ -105,7 +119,7 @@ public class AdminFinanceController {
     @Transactional(readOnly = true)
     public List<WalletDtos.WithdrawalDto> listWithdrawals() {
         return withdrawalRepository.findAllByOrderByCreatedAtDesc().stream()
-                .map(w -> walletService.toWithdrawalDto(w, userRepository.findById(w.getUserId()).orElse(null)))
+                .map(w -> walletService.toWithdrawalDto(w, userRepository.findById(w.getUserId())))
                 .toList();
     }
 
@@ -125,7 +139,11 @@ public class AdminFinanceController {
         wr.setStatus(WithdrawalStatus.PAID);
         wr.setHandledBy(adminId);
         wr.setHandledAt(Instant.now());
-        wr.setNote(req != null && req.note() != null ? req.note().trim() : "Đã chuyển khoản thành công");
+        wr.setNote(Optional.ofNullable(req)
+                .map(HandleWithdrawalRequest::note)
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .orElse("Đã chuyển khoản thành công"));
         withdrawalRepository.save(wr);
 
         // Finalize payout in double-entry ledger: DR WITHDRAWAL_HOLD / CR PLATFORM_CASH
@@ -152,7 +170,7 @@ public class AdminFinanceController {
                 Map.of("status", "REQUESTED"), Map.of("status", "PAID", "note", wr.getNote()),
                 httpReq.getRemoteAddr());
 
-        return walletService.toWithdrawalDto(wr, userRepository.findById(wr.getUserId()).orElse(null));
+        return walletService.toWithdrawalDto(wr, userRepository.findById(wr.getUserId()));
     }
 
     @PostMapping("/withdrawals/{id}/reject")
@@ -171,7 +189,11 @@ public class AdminFinanceController {
         wr.setStatus(WithdrawalStatus.REJECTED);
         wr.setHandledBy(adminId);
         wr.setHandledAt(Instant.now());
-        wr.setNote(req != null && req.note() != null ? req.note().trim() : "Từ chối yêu cầu rút tiền");
+        wr.setNote(Optional.ofNullable(req)
+                .map(HandleWithdrawalRequest::note)
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .orElse("Từ chối yêu cầu rút tiền"));
         withdrawalRepository.save(wr);
 
         // Return held funds back to user wallet: DR WITHDRAWAL_HOLD / CR WALLET_{userId}
@@ -197,7 +219,7 @@ public class AdminFinanceController {
                 Map.of("status", "REQUESTED"), Map.of("status", "REJECTED", "note", wr.getNote()),
                 httpReq.getRemoteAddr());
 
-        return walletService.toWithdrawalDto(wr, userRepository.findById(wr.getUserId()).orElse(null));
+        return walletService.toWithdrawalDto(wr, userRepository.findById(wr.getUserId()));
     }
 
     // ---- Suspicious Payments ----
@@ -207,25 +229,26 @@ public class AdminFinanceController {
     public List<SuspiciousPaymentDto> listSuspiciousPayments() {
         return paymentRequestRepository.findByStatusOrderByCreatedAtDesc(PaymentRequestStatus.SUSPICIOUS).stream()
                 .map(pr -> {
-                    User u = userRepository.findById(pr.getUserId()).orElse(null);
-                    String matchCode = pr.getMatchId() != null
-                            ? matchRepository.findById(pr.getMatchId()).map(Match::getCode).orElse(null)
-                            : null;
-                    return new SuspiciousPaymentDto(
-                            pr.getId(),
-                            pr.getPurpose().name(),
-                            u != null ? u.getFullName() : "",
-                            u != null ? u.getEmail() : "",
-                            matchCode,
-                            pr.getAmount(),
-                            pr.getAmount(),
-                            pr.getGateway(),
-                            pr.getGatewayOrderCode(),
-                            pr.getGatewayOrderCode(),
-                            pr.getStatus().name(),
-                            "Số tiền hoặc nội dung chuyển khoản không khớp yêu cầu ban đầu.",
-                            pr.getCreatedAt()
-                    );
+                    Optional<User> userOpt = userRepository.findById(pr.getUserId());
+                    String matchCode = Optional.ofNullable(pr.getMatchId())
+                            .flatMap(matchRepository::findById)
+                            .map(Match::getCode)
+                            .orElse(null);
+                    return SuspiciousPaymentDto.builder()
+                            .id(pr.getId())
+                            .purpose(pr.getPurpose().name())
+                            .userName(userOpt.map(User::getFullName).orElse(""))
+                            .userEmail(userOpt.map(User::getEmail).orElse(""))
+                            .matchCode(matchCode)
+                            .expectedAmount(pr.getAmount())
+                            .receivedAmount(pr.getAmount())
+                            .gateway(pr.getGateway())
+                            .gatewayOrderCode(pr.getGatewayOrderCode())
+                            .transferNote(pr.getGatewayOrderCode())
+                            .status(pr.getStatus().name())
+                            .reason("Số tiền hoặc nội dung chuyển khoản không khớp yêu cầu ban đầu.")
+                            .createdAt(pr.getCreatedAt())
+                            .build();
                 })
                 .toList();
     }
@@ -243,7 +266,9 @@ public class AdminFinanceController {
         }
 
         UUID adminId = UUID.fromString(auth.getName());
-        PaymentRequestStatus target = req.status() != null ? req.status() : PaymentRequestStatus.FAILED;
+        PaymentRequestStatus target = Optional.ofNullable(req)
+                .map(ResolveSuspiciousRequest::status)
+                .orElse(PaymentRequestStatus.FAILED);
         if (target != PaymentRequestStatus.PAID && target != PaymentRequestStatus.FAILED) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Trạng thái xử lý phải là PAID hoặc FAILED.");
         }
@@ -251,9 +276,10 @@ public class AdminFinanceController {
         pr.setStatus(target);
         if (target == PaymentRequestStatus.PAID) {
             pr.setPaidAt(Instant.now());
-            long amountToCredit = req.creditAmount() != null && req.creditAmount() > 0
-                    ? req.creditAmount()
-                    : pr.getAmount();
+            long amountToCredit = Optional.ofNullable(req)
+                    .map(ResolveSuspiciousRequest::creditAmount)
+                    .filter(a -> a > 0)
+                    .orElse(pr.getAmount());
             if (pr.getPurpose() == PaymentPurpose.BUY_POINTS && pr.getPointsPackageId() != null && amountToCredit == pr.getAmount()) {
                 pointsService.creditPurchasedPoints(pr.getUserId(), pr.getPointsPackageId(), pr.getId(), amountToCredit);
             } else {
