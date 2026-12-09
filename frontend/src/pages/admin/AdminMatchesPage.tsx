@@ -81,6 +81,8 @@ export default function AdminMatchesPage() {
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="h-56 animate-pulse bg-slate-50" />
+        ) : matches.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500">Không có kèo nào phù hợp bộ lọc.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">

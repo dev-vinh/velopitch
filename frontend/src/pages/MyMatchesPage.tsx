@@ -11,6 +11,7 @@ import {
 } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { extractApiErrorMessage } from '../lib/api';
 import { PlayerSubNav } from '../components/common/PlayerSubNav';
 import { MatchStatusBadge, PitchTypeBadge } from '../components/common/StatusBadge';
 import { CountdownTimer } from '../components/common/CountdownTimer';
@@ -20,7 +21,7 @@ import type { Match } from '../types/domain';
 type MyTab = 'OPEN' | 'MATCHED' | 'CONFIRMED' | 'HISTORY';
 
 export default function MyMatchesPage() {
-  const { user, loginAsDemo } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
@@ -30,7 +31,7 @@ export default function MyMatchesPage() {
 
   const { data: matches = [], isLoading } = useQuery({
     queryKey: ['my-matches', user?.id],
-    queryFn: () => fetchMyMatchesApi(user?.id),
+    queryFn: fetchMyMatchesApi,
     enabled: Boolean(user),
   });
 
@@ -43,7 +44,7 @@ export default function MyMatchesPage() {
       setCancelReason('');
       showToast('Đã hủy kèo thành công. Tiền cọc đã hoàn về Ví VeloPitch.');
     },
-    onError: (err: Error) => showToast(err.message || 'Không thể hủy kèo.', 'error'),
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể hủy kèo.'), 'error'),
   });
 
   if (!user) {
@@ -56,17 +57,16 @@ export default function MyMatchesPage() {
         <div className="flex justify-center gap-2.5">
           <Link
             to="/dang-nhap"
-            className="px-4 py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-bold"
+            className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
           >
             Đăng nhập
           </Link>
-          <button
-            type="button"
-            onClick={() => loginAsDemo('PLAYER')}
-            className="px-4 py-2.5 rounded-lg border border-emerald-600 text-emerald-700 text-sm font-bold"
+          <Link
+            to="/dang-ky"
+            className="px-4 py-2.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-sm font-bold"
           >
-            Xem thử (Người chơi)
-          </button>
+            Đăng ký tài khoản
+          </Link>
         </div>
       </div>
     );

@@ -9,7 +9,9 @@ import {
   Wallet as WalletIcon,
 } from 'lucide-react';
 import { fetchWalletApi, requestWithdrawalApi } from '../lib/services';
+import { extractApiErrorMessage } from '../lib/api';
 import { formatDateTimeVn, formatVnd } from '../lib/format';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { PlayerSubNav } from '../components/common/PlayerSubNav';
 import { WithdrawalStatusBadge } from '../components/common/StatusBadge';
@@ -17,6 +19,7 @@ import { Modal } from '../components/common/Modal';
 
 export default function WalletPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [withdrawOpen, setWithdrawOpen] = useState(false);
@@ -28,6 +31,7 @@ export default function WalletPage() {
   const { data: wallet, isLoading } = useQuery({
     queryKey: ['wallet'],
     queryFn: fetchWalletApi,
+    enabled: Boolean(user),
   });
 
   const withdrawMutation = useMutation({
@@ -44,8 +48,20 @@ export default function WalletPage() {
       setAccountHolder('');
       showToast('Đã gửi yêu cầu rút tiền! Admin sẽ xử lý chuyển khoản trong 24 giờ.');
     },
-    onError: (err: Error) => showToast(err.message || 'Yêu cầu rút tiền thất bại.', 'error'),
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Yêu cầu rút tiền thất bại.'), 'error'),
   });
+
+  if (!user) {
+    return (
+      <div className="max-w-lg mx-auto bg-white rounded-xl border border-slate-200 p-6 text-center space-y-4">
+        <h1 className="text-xl font-extrabold text-slate-900">Ví VeloPitch</h1>
+        <p className="text-sm text-slate-600">Đăng nhập để xem số dư ví, lịch sử hoàn cọc và rút tiền về ngân hàng.</p>
+        <Link to="/dang-nhap" className="inline-flex px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">
+          Đăng nhập
+        </Link>
+      </div>
+    );
+  }
 
   function handleWithdrawSubmit(e: FormEvent) {
     e.preventDefault();

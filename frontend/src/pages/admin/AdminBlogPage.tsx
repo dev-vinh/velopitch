@@ -6,6 +6,7 @@ import {
   fetchBlogPostsApi,
   toggleBlogStatusApi,
 } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { formatDateVn } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { BlogStatusBadge } from '../../components/common/StatusBadge';
@@ -39,6 +40,7 @@ export default function AdminBlogPage() {
       queryClient.invalidateQueries({ queryKey: ['blog-posts'] });
       showToast(vars.status === 'PUBLISHED' ? 'Đã đăng lại bài viết!' : 'Đã gỡ bài viết khỏi trang công khai.');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể cập nhật trạng thái bài viết.'), 'error'),
   });
 
   const createMutation = useMutation({
@@ -53,6 +55,7 @@ export default function AdminBlogPage() {
       setBody('');
       showToast('Đã xuất bản bài viết mới!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể tạo bài viết mới.'), 'error'),
   });
 
   const publishedCount = posts.filter((p) => p.status === 'PUBLISHED').length;
@@ -147,6 +150,8 @@ export default function AdminBlogPage() {
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="h-48 animate-pulse bg-slate-50" />
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500">Chưa có bài viết nào.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">

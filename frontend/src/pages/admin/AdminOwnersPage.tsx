@@ -6,6 +6,7 @@ import {
   fetchAdminOwnersApi,
   rejectAdminOwnerApi,
 } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { formatDateTimeVn } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { ApprovalStatusBadge } from '../../components/common/StatusBadge';
@@ -32,6 +33,7 @@ export default function AdminOwnersPage() {
       queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
       showToast('Đã phê duyệt chủ sân và cấp 100 điểm miễn phí tháng đầu!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể phê duyệt chủ sân.'), 'error'),
   });
 
   const rejectMutation = useMutation({
@@ -43,6 +45,7 @@ export default function AdminOwnersPage() {
       setRejectReason('');
       showToast('Đã từ chối hồ sơ chủ sân.', 'warning');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể từ chối hồ sơ chủ sân.'), 'error'),
   });
 
   return (

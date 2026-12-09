@@ -1,8 +1,11 @@
 import { FormEvent, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MapPin, Plus, Shield, Trash2, UserPlus, Users } from 'lucide-react';
 import { addTeamMemberApi, createTeamApi, deactivateTeamApi, fetchTeamsApi } from '../lib/services';
+import { extractApiErrorMessage } from '../lib/api';
 import { formatTeamLevel, HCMC_DISTRICTS } from '../lib/format';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { PlayerSubNav } from '../components/common/PlayerSubNav';
 import { Modal } from '../components/common/Modal';
@@ -10,6 +13,7 @@ import type { Team, TeamLevel } from '../types/domain';
 
 export default function TeamsPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -25,6 +29,7 @@ export default function TeamsPage() {
   const { data: teams = [], isLoading } = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeamsApi,
+    enabled: Boolean(user),
   });
 
   const createTeamMutation = useMutation({
@@ -35,6 +40,7 @@ export default function TeamsPage() {
       setName('');
       showToast('Đã tạo đội bóng mới thành công!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể tạo đội bóng.'), 'error'),
   });
 
   const addMemberMutation = useMutation({
@@ -52,6 +58,7 @@ export default function TeamsPage() {
       setMemberJersey('');
       showToast('Đã thêm thành viên vào đội bóng.');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể thêm thành viên.'), 'error'),
   });
 
   const deactivateMutation = useMutation({
@@ -60,14 +67,20 @@ export default function TeamsPage() {
       queryClient.invalidateQueries({ queryKey: ['teams'] });
       showToast('Đã tắt đội bóng thành công.');
     },
-    onError: (err: unknown) => {
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ??
-        (err as Error)?.message ??
-        'Không thể tắt đội bóng.';
-      showToast(msg, 'error');
-    },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể tắt đội bóng.'), 'error'),
   });
+
+  if (!user) {
+    return (
+      <div className="max-w-lg mx-auto bg-white rounded-xl border border-slate-200 p-6 text-center space-y-4">
+        <h1 className="text-xl font-extrabold text-slate-900">Đội bóng của tôi</h1>
+        <p className="text-sm text-slate-600">Đăng nhập để tạo và quản lý danh sách đội bóng của bạn.</p>
+        <Link to="/dang-nhap" className="inline-flex px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">
+          Đăng nhập
+        </Link>
+      </div>
+    );
+  }
 
   function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
@@ -103,6 +116,18 @@ export default function TeamsPage() {
 
       {isLoading ? (
         <div className="h-48 rounded-xl bg-white border border-slate-200 animate-pulse" />
+      ) : teams.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
+          <p className="font-bold text-slate-900">Bạn chưa có đội bóng nào</p>
+          <p className="text-sm text-slate-600">Hãy tạo đội bóng đầu tiên để bắt đầu tạo kèo và nhận kèo.</p>
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-sm font-bold"
+          >
+            <Plus className="w-4 h-4" /> Tạo đội mới
+          </button>
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {teams.map((team) => (

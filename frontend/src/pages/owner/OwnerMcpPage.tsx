@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Bot, Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { createMcpKeyApi, fetchMcpKeysApi, revokeMcpKeyApi } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { formatDateTimeVn } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/common/Modal';
@@ -20,6 +21,8 @@ export default function OwnerMcpPage() {
     queryFn: fetchMcpKeysApi,
   });
 
+  const mcpEndpointUrl = `${window.location.origin}/mcp/chu-san`;
+
   const createMutation = useMutation({
     mutationFn: () => createMcpKeyApi(label),
     onSuccess: (created) => {
@@ -29,6 +32,7 @@ export default function OwnerMcpPage() {
       setLabel('');
       showToast('Đã tạo API Key mới! Hãy sao chép và lưu lại ngay.');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể tạo API Key.'), 'error'),
   });
 
   const revokeMutation = useMutation({
@@ -38,6 +42,7 @@ export default function OwnerMcpPage() {
       if (newlyCreatedKey?.id === id) setNewlyCreatedKey(null);
       showToast('Đã thu hồi API Key thành công.');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể thu hồi API Key.'), 'error'),
   });
 
   async function copyText(text: string, msg: string) {
@@ -132,6 +137,10 @@ export default function OwnerMcpPage() {
 
         {isLoading ? (
           <div className="h-32 animate-pulse bg-slate-50" />
+        ) : keys.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            Chưa có API Key nào. Hãy bấm &ldquo;Tạo API Key mới&rdquo; để kết nối Claude.
+          </div>
         ) : (
           <div className="divide-y divide-slate-100">
             {keys.map((k) => {
@@ -188,11 +197,11 @@ export default function OwnerMcpPage() {
           <button
             type="button"
             onClick={() =>
-              copyText('https://velopitch.vn/mcp/chu-san', 'Đã sao chép endpoint /mcp/chu-san!')
+              copyText(mcpEndpointUrl, 'Đã sao chép endpoint /mcp/chu-san!')
             }
             className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg"
           >
-            <span>https://velopitch.vn/mcp/chu-san</span>
+            <span>{mcpEndpointUrl}</span>
             <Copy className="w-3.5 h-3.5" />
           </button>
         </header>
@@ -209,7 +218,7 @@ export default function OwnerMcpPage() {
             <span className="text-xs font-bold text-emerald-700">Bước 2</span>
             <h3 className="font-bold text-sm text-slate-900">Dán Endpoint /mcp/chu-san</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Sử dụng đường dẫn <code className="font-mono text-slate-800">https://velopitch.vn/mcp/chu-san</code> kèm Bearer API Key vừa tạo.
+              Sử dụng đường dẫn <code className="font-mono text-slate-800">{mcpEndpointUrl}</code> kèm Bearer API Key vừa tạo.
             </p>
           </div>
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-1.5">

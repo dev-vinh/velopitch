@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Info, Save } from 'lucide-react';
 import { fetchSystemSettingsApi, updateSystemSettingsApi } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
 import type { SystemSettingsMap } from '../../types/domain';
 
@@ -27,6 +28,7 @@ export default function AdminSettingsPage() {
       queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
       showToast('Đã lưu cấu hình nghiệp vụ và ghi nhận vào Audit Log!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể lưu cấu hình hệ thống.'), 'error'),
   });
 
   if (isLoading || !form) {
@@ -219,7 +221,7 @@ export default function AdminSettingsPage() {
               type="number"
               min={50000}
               step={10000}
-              value={form['points.default_package_price']}
+              value={form['points.default_package_price'] ?? '200000'}
               onChange={(e) => setField('points.default_package_price', e.target.value)}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm tabular-nums focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600"
             />

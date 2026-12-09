@@ -6,7 +6,7 @@ import { formatDateTimeVn, formatDateVn, formatVnd } from '../../lib/format';
 
 export default function OwnerSettlementPage() {
   const [periodType, setPeriodType] = useState<'ALL' | 'WEEKLY' | 'MONTHLY'>('ALL');
-  const [expandedId, setExpandedId] = useState<string | null>('set-1');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const { data: settlements = [], isLoading } = useQuery({
     queryKey: ['owner-settlements'],
@@ -80,6 +80,10 @@ export default function OwnerSettlementPage() {
       {/* Settlement Periods List */}
       {isLoading ? (
         <div className="h-56 rounded-xl bg-white border border-slate-200 animate-pulse" />
+      ) : filtered.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+          Chưa có kỳ đối soát tiền cọc nào. Dữ liệu sẽ tự động xuất hiện sau khi các trận đấu hoàn thành.
+        </div>
       ) : (
         <div className="space-y-4">
           {filtered.map((s) => {

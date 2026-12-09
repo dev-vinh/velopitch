@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, X } from 'lucide-react';
 import { fetchAdminWithdrawalsApi, handleAdminWithdrawalApi } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { formatDateTimeVn, formatVnd } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { WithdrawalStatusBadge } from '../../components/common/StatusBadge';
@@ -42,6 +43,7 @@ export default function AdminWithdrawalsPage() {
       setActionTarget(null);
       setNote('');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể xử lý yêu cầu rút tiền.'), 'error'),
   });
 
   return (

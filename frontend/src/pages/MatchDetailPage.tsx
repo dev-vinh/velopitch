@@ -27,6 +27,7 @@ import {
 } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { extractApiErrorMessage } from '../lib/api';
 import {
   MatchStatusBadge,
   OwnerPostedBadge,
@@ -58,8 +59,10 @@ export default function MatchDetailPage() {
     enabled: Boolean(user),
   });
 
+  const effectiveTeamId = selectedTeamId || teams[0]?.id || '';
+
   const joinMutation = useMutation({
-    mutationFn: () => joinMatchApi(code, selectedTeamId || teams[0]?.id || 't-1', user?.id),
+    mutationFn: () => joinMatchApi(code, effectiveTeamId),
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['match', code] });
       queryClient.invalidateQueries({ queryKey: ['matches'] });
@@ -68,7 +71,7 @@ export default function MatchDetailPage() {
         navigate(`/keo/${updated.code}/coc`);
       }
     },
-    onError: (err: Error) => showToast(err.message || 'Không thể nhận kèo.', 'error'),
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể nhận kèo.'), 'error'),
   });
 
   const cancelMutation = useMutation({
@@ -80,7 +83,7 @@ export default function MatchDetailPage() {
       setCancelModalOpen(false);
       showToast('Đã hủy kèo thành công. Tiền cọc (nếu có) đã được hoàn về ví.');
     },
-    onError: (err: Error) => showToast(err.message || 'Không thể hủy kèo.', 'error'),
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể hủy kèo.'), 'error'),
   });
 
   if (isLoading) {
@@ -305,34 +308,48 @@ export default function MatchDetailPage() {
         {match.status === 'OPEN' && !isParticipant && (
           <div className="space-y-3">
             {user ? (
-              <>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Chọn đội của bạn để nhận kèo
-                  </label>
-                  <select
-                    value={selectedTeamId || teams[0]?.id || ''}
-                    onChange={(e) => setSelectedTeamId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-medium"
+              teams.length === 0 ? (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <p className="text-sm text-slate-600">
+                    Bạn chưa có đội bóng nào. Tạo đội bóng trước để nhận kèo này.
+                  </p>
+                  <Link
+                    to="/doi-bong"
+                    className="inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 text-sm font-bold shrink-0"
                   >
-                    {teams.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.district} · {formatTeamLevel(t.level)})
-                      </option>
-                    ))}
-                  </select>
+                    Tạo đội bóng ngay
+                  </Link>
                 </div>
-                <button
-                  type="button"
-                  disabled={joinMutation.isPending}
-                  onClick={() => joinMutation.mutate()}
-                  className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-3 text-sm font-bold transition-colors"
-                >
-                  {joinMutation.isPending
-                    ? 'Đang ghép kèo...'
-                    : `Nhận kèo ngay · Cọc ${formatVnd(match.depositEach)}`}
-                </button>
-              </>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Chọn đội của bạn để nhận kèo
+                    </label>
+                    <select
+                      value={effectiveTeamId}
+                      onChange={(e) => setSelectedTeamId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-medium"
+                    >
+                      {teams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({t.district} · {formatTeamLevel(t.level)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!effectiveTeamId || joinMutation.isPending}
+                    onClick={() => joinMutation.mutate()}
+                    className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-3 text-sm font-bold transition-colors"
+                  >
+                    {joinMutation.isPending
+                      ? 'Đang ghép kèo...'
+                      : `Nhận kèo ngay · Cọc ${formatVnd(match.depositEach)}`}
+                  </button>
+                </>
+              )
             ) : (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-sm text-slate-600">

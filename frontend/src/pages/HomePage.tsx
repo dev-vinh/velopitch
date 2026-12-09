@@ -183,6 +183,17 @@ export default function HomePage() {
               <div key={i} className="h-52 rounded-xl bg-white border border-slate-200 animate-pulse" />
             ))}
           </div>
+        ) : hotMatches.length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-3">
+            <p className="font-bold text-slate-900">Hiện chưa có kèo nào đang tìm đối</p>
+            <p className="text-sm text-slate-600">Hãy là đội đầu tiên mở kèo mới trên VeloPitch.</p>
+            <Link
+              to="/keo/tao"
+              className="inline-flex px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+            >
+              Tạo kèo ngay
+            </Link>
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {hotMatches.map((match) => (
@@ -212,6 +223,10 @@ export default function HomePage() {
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="h-64 rounded-xl bg-white border border-slate-200 animate-pulse" />
             ))}
+          </div>
+        ) : featuredFields.length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+            Chưa có cụm sân nào được kích hoạt trên hệ thống.
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

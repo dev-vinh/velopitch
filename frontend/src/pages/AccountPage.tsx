@@ -1,19 +1,27 @@
-import { FormEvent, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { FormEvent, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { AlertTriangle, Ban, LogOut, ShieldCheck, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { extractApiErrorMessage } from '../lib/api';
 import { updateProfileApi } from '../lib/services';
 import { PlayerSubNav } from '../components/common/PlayerSubNav';
 
 export default function AccountPage() {
   const navigate = useNavigate();
-  const { user, updateLocalUser, logout, loginAsDemo } = useAuth();
+  const { user, updateLocalUser, logout } = useAuth();
   const { showToast } = useToast();
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [phone, setPhone] = useState(user?.phone ?? '');
+
+  useEffect(() => {
+    if (user) {
+      setFullName(user.fullName ?? '');
+      setPhone(user.phone ?? '');
+    }
+  }, [user]);
 
   const saveProfileMutation = useMutation({
     mutationFn: () => updateProfileApi({ fullName: fullName.trim(), phone: phone.trim() }),
@@ -21,20 +29,21 @@ export default function AccountPage() {
       updateLocalUser({ fullName: updated.fullName, phone: updated.phone });
       showToast('Đã cập nhật thông tin tài khoản!');
     },
-    onError: () => showToast('Không thể cập nhật thông tin tài khoản.', 'error'),
+    onError: (err: unknown) =>
+      showToast(extractApiErrorMessage(err, 'Không thể cập nhật thông tin tài khoản.'), 'error'),
   });
 
   if (!user) {
     return (
       <div className="max-w-lg mx-auto bg-white rounded-xl border border-slate-200 p-6 text-center space-y-4">
         <p className="font-bold text-slate-900">Bạn chưa đăng nhập</p>
-        <button
-          type="button"
-          onClick={() => loginAsDemo('PLAYER')}
-          className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-bold"
+        <p className="text-sm text-slate-600">Vui lòng đăng nhập để xem và chỉnh sửa hồ sơ tài khoản.</p>
+        <Link
+          to="/dang-nhap"
+          className="inline-flex px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
         >
-          Đăng nhập nhanh (Người chơi)
-        </button>
+          Đi tới Đăng nhập
+        </Link>
       </div>
     );
   }

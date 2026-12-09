@@ -6,6 +6,7 @@ import {
   fetchOwnerMatchesApi,
   reportOwnerNoShowApi,
 } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import {
   formatDateVn,
   formatPitchType,
@@ -43,7 +44,7 @@ export default function OwnerMatchesPage() {
       setReportTarget(null);
       showToast('Đã ghi nhận báo cáo đội vắng mặt và tự động xử lý tiền cọc.');
     },
-    onError: (err: Error) => showToast(err.message || 'Không thể gửi báo vắng.', 'error'),
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể gửi báo vắng.'), 'error'),
   });
 
   const completeMutation = useMutation({
@@ -52,6 +53,7 @@ export default function OwnerMatchesPage() {
       queryClient.invalidateQueries({ queryKey: ['owner-matches'] });
       showToast('Đã xác nhận trận đấu hoàn thành đủ hai đội!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể xác nhận hoàn thành.'), 'error'),
   });
 
   const nowMs = Date.now();

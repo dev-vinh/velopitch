@@ -4,6 +4,7 @@ import {
   fetchSuspiciousPaymentsApi,
   resolveSuspiciousPaymentApi,
 } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { formatDateTimeVn, formatVnd } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { PaymentStatusBadge } from '../../components/common/StatusBadge';
@@ -30,6 +31,7 @@ export default function AdminSuspiciousTxPage() {
         vars.status === 'PAID' ? 'success' : 'warning',
       );
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể xử lý giao dịch nghi vấn.'), 'error'),
   });
 
   return (

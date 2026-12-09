@@ -69,6 +69,10 @@ export default function BlogListPage() {
             <div key={i} className="h-72 rounded-xl bg-white border border-slate-200 animate-pulse" />
           ))}
         </div>
+      ) : filtered.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+          Chưa có bài viết nào trong chuyên mục này.
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filtered.map((post) => {

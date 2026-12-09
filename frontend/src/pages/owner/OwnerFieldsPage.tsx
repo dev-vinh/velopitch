@@ -7,6 +7,7 @@ import {
   createOwnerFieldApi,
   fetchOwnerFieldsApi,
 } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { HCMC_DISTRICTS } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { PitchTypeBadge } from '../../components/common/StatusBadge';
@@ -52,6 +53,7 @@ export default function OwnerFieldsPage() {
       setDescription('');
       showToast('Đã thêm cụm sân mới thành công!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể tạo cụm sân.'), 'error'),
   });
 
   const addPitchMutation = useMutation({
@@ -62,6 +64,7 @@ export default function OwnerFieldsPage() {
       setPitchName('');
       showToast('Đã thêm sân con mới!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể thêm sân con.'), 'error'),
   });
 
   function handleCreateField(e: FormEvent) {
@@ -98,6 +101,18 @@ export default function OwnerFieldsPage() {
 
       {isLoading ? (
         <div className="h-56 rounded-xl bg-white border border-slate-200 animate-pulse" />
+      ) : fields.length === 0 ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
+          <p className="font-bold text-slate-900">Bạn chưa khai báo cụm sân nào</p>
+          <p className="text-sm text-slate-600">Hãy thêm cụm sân và sân con để bắt đầu mở slot trống.</p>
+          <button
+            type="button"
+            onClick={() => setCreateFieldOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-sm font-bold"
+          >
+            <Plus className="w-4 h-4" /> Thêm cụm sân đầu tiên
+          </button>
+        </div>
       ) : (
         <div className="space-y-4">
           {fields.map((field) => (

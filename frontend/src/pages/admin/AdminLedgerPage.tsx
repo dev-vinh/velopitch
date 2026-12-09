@@ -72,6 +72,8 @@ export default function AdminLedgerPage() {
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="h-56 animate-pulse bg-slate-50" />
+        ) : journals.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500">Chưa có bút toán sổ cái nào.</div>
         ) : (
           <div className="divide-y divide-slate-200">
             {journals.map((j) => (

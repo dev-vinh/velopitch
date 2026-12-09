@@ -24,6 +24,8 @@ export default function AdminAuditLogPage() {
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="h-48 animate-pulse bg-slate-50" />
+        ) : logs.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500">Chưa có nhật ký thao tác nào.</div>
         ) : (
           <div className="divide-y divide-slate-100">
             {logs.map((log) => {

@@ -33,6 +33,7 @@ import {
 } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { extractApiErrorMessage } from '../lib/api';
 import { PriceBreakdownBox } from '../components/common/PriceBreakdownBox';
 import type { PitchType } from '../types/domain';
 
@@ -50,7 +51,7 @@ export default function CreateMatchPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user, loginAsDemo } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const initialFieldId = searchParams.get('fieldId') ?? '';
@@ -99,6 +100,7 @@ export default function CreateMatchPage() {
   const { data: teams = [] } = useQuery({
     queryKey: ['teams'],
     queryFn: fetchTeamsApi,
+    enabled: Boolean(user),
   });
 
   useEffect(() => {
@@ -127,7 +129,6 @@ export default function CreateMatchPage() {
         splitB,
         note: note.trim() || undefined,
         createdByType: 'PLAYER',
-        userId: user?.id,
       }),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['matches'] });
@@ -136,7 +137,7 @@ export default function CreateMatchPage() {
       showToast(`Đã tạo kèo #${created.code} thành công!`);
       navigate(`/keo/${created.code}`);
     },
-    onError: (err: Error) => showToast(err.message || 'Không thể tạo kèo.', 'error'),
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể tạo kèo.'), 'error'),
   });
 
   if (!user) {
@@ -153,13 +154,12 @@ export default function CreateMatchPage() {
           >
             Đi tới Đăng nhập
           </Link>
-          <button
-            type="button"
-            onClick={() => loginAsDemo('PLAYER')}
+          <Link
+            to="/dang-ky"
             className="px-4 py-2.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-sm font-bold"
           >
-            Dùng thử nhanh (Người chơi)
-          </button>
+            Tạo tài khoản mới
+          </Link>
         </div>
       </div>
     );
@@ -420,25 +420,34 @@ export default function CreateMatchPage() {
                 + Quản lý đội bóng
               </Link>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {teams.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTeamId(t.id)}
-                  className={`p-3 rounded-xl border text-left ${
-                    teamId === t.id
-                      ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600'
-                      : 'border-slate-200 hover:border-emerald-300'
-                  }`}
-                >
-                  <p className="font-bold text-sm text-slate-900">{t.name}</p>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    {t.district} · Trình độ {formatTeamLevel(t.level)}
-                  </p>
-                </button>
-              ))}
-            </div>
+            {teams.length === 0 ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <span>Bạn chưa có đội bóng nào. Hãy tạo đội trước để đăng kèo.</span>
+                <Link to="/doi-bong" className="font-bold text-emerald-700 underline">
+                  Tạo đội bóng ngay →
+                </Link>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {teams.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTeamId(t.id)}
+                    className={`p-3 rounded-xl border text-left ${
+                      teamId === t.id
+                        ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600'
+                        : 'border-slate-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    <p className="font-bold text-sm text-slate-900">{t.name}</p>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {t.district} · Trình độ {formatTeamLevel(t.level)}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">

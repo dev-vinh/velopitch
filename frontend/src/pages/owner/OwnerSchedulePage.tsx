@@ -32,8 +32,8 @@ import {
   SPLIT_OPTIONS,
   VN_TZ,
 } from '../../lib/format';
-import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { extractApiErrorMessage } from '../../lib/api';
 import { SlotStatusBadge } from '../../components/common/StatusBadge';
 import { Modal } from '../../components/common/Modal';
 import type { Slot } from '../../types/domain';
@@ -43,7 +43,6 @@ dayjs.extend(timezone);
 
 export default function OwnerSchedulePage() {
   const queryClient = useQueryClient();
-  const { user } = useAuth();
   const { showToast } = useToast();
 
   const defaultDate = useMemo(() => dayjs().tz(VN_TZ).add(1, 'day').format('YYYY-MM-DD'), []);
@@ -98,6 +97,7 @@ export default function OwnerSchedulePage() {
       queryClient.invalidateQueries({ queryKey: ['owner-sheet'] });
       showToast('Đã đồng bộ dữ liệu lịch slot từ Google Sheet!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể đồng bộ Google Sheet.'), 'error'),
   });
 
   const toggleSlotMutation = useMutation({
@@ -108,6 +108,7 @@ export default function OwnerSchedulePage() {
       setActiveSlot(updated);
       showToast(updated.status === 'CLOSED' ? 'Đã đóng slot thành công.' : 'Đã mở lại slot trống.');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể cập nhật slot.'), 'error'),
   });
 
   const postMatchMutation = useMutation({
@@ -118,7 +119,6 @@ export default function OwnerSchedulePage() {
         splitB,
         note: matchNote || 'Chủ sân mở kèo từ slot trống',
         createdByType: 'OWNER',
-        userId: user?.id,
       }),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['slots'] });
@@ -130,7 +130,7 @@ export default function OwnerSchedulePage() {
       setMatchNote('');
       showToast(`Đã đăng kèo #${created.code} lên sàn tìm đối (tạm giữ 10 điểm)!`);
     },
-    onError: (err: Error) => showToast(err.message || 'Không thể đăng kèo.', 'error'),
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể đăng kèo.'), 'error'),
   });
 
   const createSlotMutation = useMutation({
@@ -147,6 +147,7 @@ export default function OwnerSchedulePage() {
       setAddSlotOpen(false);
       showToast('Đã thêm slot thủ công mới vào lưới lịch.');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể thêm slot mới.'), 'error'),
   });
 
   // Extract unique sorted time rows (e.g. 17:00 – 18:00)

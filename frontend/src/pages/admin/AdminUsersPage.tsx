@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock, Unlock } from 'lucide-react';
 import { fetchAdminUsersApi, toggleAdminUserLockApi } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/common/Modal';
 import type { UserRole, UserStatus, UserSummary } from '../../types/domain';
@@ -37,6 +38,7 @@ export default function AdminUsersPage() {
         vars.lock ? 'warning' : 'success',
       );
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể cập nhật trạng thái tài khoản.'), 'error'),
   });
 
   return (
@@ -75,6 +77,8 @@ export default function AdminUsersPage() {
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="h-48 animate-pulse bg-slate-50" />
+        ) : users.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500">Không có người dùng nào phù hợp bộ lọc.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">

@@ -3,16 +3,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck, ChevronRight } from 'lucide-react';
 import { fetchNotificationsApi, markAllNotificationsReadApi } from '../lib/services';
 import { formatDateTimeVn } from '../lib/format';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { PlayerSubNav } from '../components/common/PlayerSubNav';
 
 export default function NotificationsPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
   const { data: notifications = [], isLoading } = useQuery({
     queryKey: ['notifications'],
     queryFn: fetchNotificationsApi,
+    enabled: Boolean(user),
   });
 
   const markAllMutation = useMutation({
@@ -22,6 +25,18 @@ export default function NotificationsPage() {
       showToast('Đã đánh dấu tất cả thông báo là đã đọc.');
     },
   });
+
+  if (!user) {
+    return (
+      <div className="max-w-lg mx-auto bg-white rounded-xl border border-slate-200 p-6 text-center space-y-4">
+        <h1 className="text-xl font-extrabold text-slate-900">Thông báo</h1>
+        <p className="text-sm text-slate-600">Đăng nhập để xem thông báo ghép kèo, cọc và hoàn tiền.</p>
+        <Link to="/dang-nhap" className="inline-flex px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">
+          Đăng nhập
+        </Link>
+      </div>
+    );
+  }
 
   const unreadCount = notifications.filter((n) => !n.readAt).length;
 
