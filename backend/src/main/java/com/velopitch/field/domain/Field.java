@@ -4,7 +4,11 @@ import com.velopitch.common.entity.BaseEntity;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Getter
@@ -34,6 +38,10 @@ public class Field extends BaseEntity {
 
     @Column(name = "phone_public", length = 30)
     private String phonePublic;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false, columnDefinition = "jsonb")
+    private List<String> images = new ArrayList<>();
 
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
