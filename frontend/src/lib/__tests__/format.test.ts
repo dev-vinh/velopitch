@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
-import { shouldFallbackToMock } from '../api';
+import { extractApiErrorMessage } from '../api';
 import {
   calculatePriceBreakdown,
   canCancelMatch,
@@ -87,19 +87,8 @@ describe('VeloPitch business button-lock rules (convention.md Section 7)', () =>
   });
 });
 
-describe('API fallback detection (Vite proxy offline vs real Spring Boot ApiError)', () => {
-  it('falls back to mock on Vite proxy empty 500 error', () => {
-    const err = new AxiosError('Proxy error', 'ERR_BAD_RESPONSE', undefined, undefined, {
-      status: 500,
-      statusText: 'Internal Server Error',
-      headers: new AxiosHeaders(),
-      config: { headers: new AxiosHeaders() },
-      data: '',
-    });
-    expect(shouldFallbackToMock(err)).toBe(true);
-  });
-
-  it('does NOT swallow real Spring Boot ApiError 400 validation errors', () => {
+describe('API error extraction (Spring Boot ApiError)', () => {
+  it('extracts Vietnamese business message from Spring Boot ApiError response', () => {
     const err = new AxiosError('Validation failed', 'ERR_BAD_REQUEST', undefined, undefined, {
       status: 400,
       statusText: 'Bad Request',
@@ -107,6 +96,10 @@ describe('API fallback detection (Vite proxy offline vs real Spring Boot ApiErro
       config: { headers: new AxiosHeaders() },
       data: { code: 'VALIDATION_ERROR', message: 'Email không hợp lệ' },
     });
-    expect(shouldFallbackToMock(err)).toBe(false);
+    expect(extractApiErrorMessage(err, 'Fallback')).toBe('Email không hợp lệ');
+  });
+
+  it('returns fallback when error has no structured message', () => {
+    expect(extractApiErrorMessage(null, 'Lỗi kết nối')).toBe('Lỗi kết nối');
   });
 });

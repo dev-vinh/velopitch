@@ -1,12 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { DEMO_USERS } from '../lib/mockStore';
 import { fetchMeApi, loginApi, logoutApi, registerApi } from '../lib/services';
-import type { UserRole, UserSummary } from '../types/domain';
+import type { UserSummary } from '../types/domain';
+
+const USER_STORAGE_KEY = 'vp_user';
 
 interface AuthContextValue {
   user: UserSummary | null;
   isLoading: boolean;
-  isDemoMode: boolean;
   login: (email: string, password: string) => Promise<UserSummary>;
   register: (payload: {
     email: string;
@@ -17,9 +17,9 @@ interface AuthContextValue {
     businessName?: string;
     address?: string;
   }) => Promise<UserSummary>;
-  loginAsDemo: (role: UserRole) => UserSummary;
   logout: () => void;
   updateLocalUser: (patch: Partial<UserSummary>) => void;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -27,48 +27,48 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserSummary | null>(() => {
     try {
-      const saved = localStorage.getItem('demoUser');
-      if (saved) return JSON.parse(saved) as UserSummary;
+      // Remove any legacy demo keys from prior dev sessions
+      localStorage.removeItem('demoUser');
+      const token = localStorage.getItem('accessToken');
+      if (token?.startsWith('demo-')) {
+        localStorage.removeItem('accessToken');
+        localStorage.removeItem(USER_STORAGE_KEY);
+        return null;
+      }
+      const saved = localStorage.getItem(USER_STORAGE_KEY);
+      if (saved && token) return JSON.parse(saved) as UserSummary;
     } catch {
       // ignore storage errors
     }
     return null;
   });
   const [isLoading, setIsLoading] = useState(true);
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
-    const token = localStorage.getItem('accessToken');
-    return Boolean(token?.startsWith('demo-'));
-  });
 
-  useEffect(() => {
+  const refreshUser = useCallback(async () => {
     const token = localStorage.getItem('accessToken');
     if (!token) {
-      setIsLoading(false);
+      setUser(null);
       return;
     }
-    if (token.startsWith('demo-')) {
-      setIsDemoMode(true);
-      setIsLoading(false);
-      return;
+    try {
+      const me = await fetchMeApi();
+      setUser(me);
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(me));
+    } catch {
+      localStorage.removeItem('accessToken');
+      localStorage.removeItem(USER_STORAGE_KEY);
+      setUser(null);
     }
-    fetchMeApi()
-      .then((me) => {
-        setUser(me);
-        localStorage.setItem('demoUser', JSON.stringify(me));
-      })
-      .catch(() => {
-        localStorage.removeItem('accessToken');
-        localStorage.removeItem('demoUser');
-        setUser(null);
-      })
-      .finally(() => setIsLoading(false));
   }, []);
+
+  useEffect(() => {
+    refreshUser().finally(() => setIsLoading(false));
+  }, [refreshUser]);
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await loginApi(email, password);
     localStorage.setItem('accessToken', res.accessToken);
-    localStorage.setItem('demoUser', JSON.stringify(res.user));
-    setIsDemoMode(res.accessToken.startsWith('demo-'));
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
     setUser(res.user);
     return res.user;
   }, []);
@@ -85,28 +85,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }) => {
       const res = await registerApi(payload);
       localStorage.setItem('accessToken', res.accessToken);
-      localStorage.setItem('demoUser', JSON.stringify(res.user));
-      setIsDemoMode(res.accessToken.startsWith('demo-'));
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
       setUser(res.user);
       return res.user;
     },
     [],
   );
 
-  const loginAsDemo = useCallback((role: UserRole) => {
-    const demoUser = { ...DEMO_USERS[role] };
-    localStorage.setItem('accessToken', `demo-${role.toLowerCase()}`);
-    localStorage.setItem('demoUser', JSON.stringify(demoUser));
-    setIsDemoMode(true);
-    setUser(demoUser);
-    return demoUser;
-  }, []);
-
   const logout = useCallback(() => {
     void logoutApi();
     localStorage.removeItem('accessToken');
-    localStorage.removeItem('demoUser');
-    setIsDemoMode(false);
+    localStorage.removeItem(USER_STORAGE_KEY);
     setUser(null);
   }, []);
 
@@ -114,14 +103,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser((prev) => {
       if (!prev) return prev;
       const updated = { ...prev, ...patch };
-      localStorage.setItem('demoUser', JSON.stringify(updated));
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(updated));
       return updated;
     });
   }, []);
 
   return (
     <AuthContext.Provider
-      value={{ user, isLoading, isDemoMode, login, register, loginAsDemo, logout, updateLocalUser }}
+      value={{ user, isLoading, login, register, logout, updateLocalUser, refreshUser }}
     >
       {children}
     </AuthContext.Provider>

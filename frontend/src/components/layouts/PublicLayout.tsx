@@ -20,7 +20,7 @@ import { fetchNotificationsApi } from '../../lib/services';
 export function PublicLayout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { user, loginAsDemo, logout } = useAuth();
+  const { user, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const { data: notifications = [] } = useQuery({
@@ -186,30 +186,28 @@ export function PublicLayout() {
                           <User className="w-4 h-4 text-slate-400" /> Hồ sơ tài khoản
                         </Link>
                       </div>
-                      <div className="border-t border-slate-100 py-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            loginAsDemo('OWNER');
-                            setMenuOpen(false);
-                            navigate('/chu-san');
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-emerald-50 text-emerald-700 font-semibold text-left"
-                        >
-                          <Building2 className="w-4 h-4" /> Kênh Chủ sân
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            loginAsDemo('ADMIN');
-                            setMenuOpen(false);
-                            navigate('/admin/chu-san');
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-100 text-slate-800 font-semibold text-left"
-                        >
-                          <ShieldCheck className="w-4 h-4" /> Kênh Admin
-                        </button>
-                      </div>
+                      {(user.role === 'OWNER' || user.role === 'ADMIN') && (
+                        <div className="border-t border-slate-100 py-1">
+                          {user.role === 'OWNER' && (
+                            <Link
+                              to="/chu-san"
+                              onClick={() => setMenuOpen(false)}
+                              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-emerald-50 text-emerald-700 font-semibold text-left"
+                            >
+                              <Building2 className="w-4 h-4" /> Kênh Chủ sân
+                            </Link>
+                          )}
+                          {user.role === 'ADMIN' && (
+                            <Link
+                              to="/admin/chu-san"
+                              onClick={() => setMenuOpen(false)}
+                              className="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-100 text-slate-800 font-semibold text-left"
+                            >
+                              <ShieldCheck className="w-4 h-4" /> Kênh Admin
+                            </Link>
+                          )}
+                        </div>
+                      )}
                       <div className="border-t border-slate-100 pt-1">
                         <button
                           type="button"
@@ -255,26 +253,17 @@ export function PublicLayout() {
             <Link to="/keo" className="hover:text-emerald-700">Tìm kèo</Link>
             <Link to="/san" className="hover:text-emerald-700">Sân bóng</Link>
             <Link to="/blog" className="hover:text-emerald-700">Blog phủi</Link>
-            <button
-              type="button"
-              onClick={() => {
-                loginAsDemo('OWNER');
-                navigate('/chu-san');
-              }}
+            <Link
+              to={user?.role === 'OWNER' ? '/chu-san' : '/dang-ky'}
               className="hover:text-emerald-700 font-medium"
             >
               Dành cho Chủ sân
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                loginAsDemo('ADMIN');
-                navigate('/admin/cau-hinh');
-              }}
-              className="hover:text-emerald-700 font-medium"
-            >
-              Quản trị
-            </button>
+            </Link>
+            {user?.role === 'ADMIN' && (
+              <Link to="/admin/chu-san" className="hover:text-emerald-700 font-medium">
+                Quản trị
+              </Link>
+            )}
           </div>
         </div>
       </footer>
