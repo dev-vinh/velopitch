@@ -1,7 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MapPin, Plus, Shield, UserPlus, Users } from 'lucide-react';
-import { addTeamMemberApi, createTeamApi, fetchTeamsApi } from '../lib/services';
+import { MapPin, Plus, Shield, Trash2, UserPlus, Users } from 'lucide-react';
+import { addTeamMemberApi, createTeamApi, deactivateTeamApi, fetchTeamsApi } from '../lib/services';
 import { formatTeamLevel, HCMC_DISTRICTS } from '../lib/format';
 import { useToast } from '../contexts/ToastContext';
 import { PlayerSubNav } from '../components/common/PlayerSubNav';
@@ -51,6 +51,21 @@ export default function TeamsPage() {
       setMemberPhone('');
       setMemberJersey('');
       showToast('Đã thêm thành viên vào đội bóng.');
+    },
+  });
+
+  const deactivateMutation = useMutation({
+    mutationFn: (teamId: string) => deactivateTeamApi(teamId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['teams'] });
+      showToast('Đã tắt đội bóng thành công.');
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message ??
+        (err as Error)?.message ??
+        'Không thể tắt đội bóng.';
+      showToast(msg, 'error');
     },
   });
 
@@ -114,13 +129,25 @@ export default function TeamsPage() {
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMemberModalTeam(team)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 shrink-0"
-                >
-                  <UserPlus className="w-3.5 h-3.5" /> Thêm cầu thủ
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setMemberModalTeam(team)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" /> Thêm cầu thủ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deactivateMutation.isPending}
+                    onClick={() => deactivateMutation.mutate(team.id)}
+                    aria-label="Tắt đội bóng"
+                    title="Tắt đội bóng"
+                    className="inline-flex items-center justify-center rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 p-1.5 text-red-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
               <div className="border-t border-slate-100 pt-3 space-y-2">
