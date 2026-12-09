@@ -1,0 +1,7 @@
+app:
+  jwt:
+    cookie-secure: true
+
+springdoc:
+  swagger-ui:
+    enabled: false

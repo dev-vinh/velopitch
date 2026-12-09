@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: velopitch-postgres-dev
+    environment:
+      POSTGRES_DB: ${DB_NAME:-velopitch}
+      POSTGRES_USER: ${DB_USER:-velopitch}
+      POSTGRES_PASSWORD: ${DB_PASS:-velopitch_secret_change_me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-velopitch} -d ${DB_NAME:-velopitch}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: velopitch-redis-dev
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-redis_secret_change_me}
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata_dev:/data
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: velopitch-mailpit-dev
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  pgdata_dev:
+  redisdata_dev:

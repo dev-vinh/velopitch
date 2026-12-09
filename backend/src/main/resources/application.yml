@@ -1,0 +1,51 @@
+spring:
+  application:
+    name: velopitch-backend
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/velopitch}
+    username: ${DB_USER:velopitch}
+    password: ${DB_PASS:velopitch_secret_change_me}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:redis_secret_change_me}
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
+    username: ${SMTP_USER:}
+    password: ${SMTP_PASS:}
+  jackson:
+    time-zone: UTC
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when-authorized
+
+app:
+  base-url: ${APP_BASE_URL:http://localhost:5173}
+  jwt:
+    secret: ${JWT_SECRET:change_me_to_a_secure_random_string_at_least_32_chars_long}
+    access-ttl-minutes: 15
+    refresh-ttl-days: 7
+    cookie-secure: false
