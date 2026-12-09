@@ -93,6 +93,7 @@ public class SheetSyncService {
         String accessToken = "dev-google-access-" + UUID.randomUUID();
         String refreshToken = "dev-google-refresh-" + UUID.randomUUID();
         Instant expiresAt = Instant.now().plusSeconds(3600);
+        String googleEmail = null;
 
         Optional<String> clientIdOpt = Optional.ofNullable(appProperties.getGoogle().getClientId()).filter(s -> !s.isBlank());
         if (clientIdOpt.isPresent()) {
@@ -112,14 +113,16 @@ public class SheetSyncService {
                             .block())
                     .filter(j -> j.has("access_token"));
 
-            if (tokenOpt.isPresent()) {
-                JsonNode tokenJson = tokenOpt.get();
-                accessToken = tokenJson.get("access_token").asText();
-                if (tokenJson.has("refresh_token")) {
-                    refreshToken = tokenJson.get("refresh_token").asText();
-                }
-                expiresAt = Instant.now().plusSeconds(tokenJson.path("expires_in").asLong(3600));
+            if (tokenOpt.isEmpty()) {
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Không thể đổi mã xác thực Google OAuth.");
             }
+            JsonNode tokenJson = tokenOpt.get();
+            accessToken = tokenJson.get("access_token").asText();
+            if (tokenJson.has("refresh_token")) {
+                refreshToken = tokenJson.get("refresh_token").asText();
+            }
+            expiresAt = Instant.now().plusSeconds(tokenJson.path("expires_in").asLong(3600));
+            googleEmail = fetchGoogleUserEmail(accessToken).orElse(null);
         }
 
         SheetConnection conn = connectionRepository.findByFieldId(fieldId)
@@ -134,7 +137,9 @@ public class SheetSyncService {
         conn.setAccessTokenEnc(cryptoService.encrypt(accessToken));
         conn.setRefreshTokenEnc(cryptoService.encrypt(refreshToken));
         conn.setTokenExpiresAt(expiresAt);
-        conn.setGoogleEmail("owner@gmail.com");
+        if (googleEmail != null) {
+            conn.setGoogleEmail(googleEmail);
+        }
         conn.setStatus("ACTIVE");
         conn.setLastError(null);
         connectionRepository.save(conn);
@@ -146,7 +151,22 @@ public class SheetSyncService {
     public SheetSyncDtos.SheetConnectionDto getConnection(UUID ownerUserId) {
         return connectionRepository.findFirstByOwnerUserIdOrderByCreatedAtDesc(ownerUserId)
                 .map(this::toDto)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Chưa cấu hình kết nối Google Sheet."));
+                .orElseGet(() -> {
+                    Optional<Field> firstField = fieldRepository.findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId)
+                            .stream()
+                            .findFirst();
+                    return SheetSyncDtos.SheetConnectionDto.builder()
+                            .fieldId(firstField.map(Field::getId).orElse(null))
+                            .fieldName(firstField.map(Field::getName).orElse(""))
+                            .spreadsheetUrl("")
+                            .spreadsheetId("")
+                            .tabName("LichSan")
+                            .availableTabs(List.of("LichSan"))
+                            .googleEmail("")
+                            .status("DISCONNECTED")
+                            .logs(List.of())
+                            .build();
+                });
     }
 
     @Transactional
@@ -371,11 +391,37 @@ public class SheetSyncService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Chủ sân chưa khai báo cụm sân."));
     }
 
+    private Optional<String> fetchGoogleUserEmail(String accessToken) {
+        try {
+            return Optional.ofNullable(webClient.get()
+                            .uri("https://www.googleapis.com/oauth2/v2/userinfo")
+                            .headers(h -> h.setBearerAuth(accessToken))
+                            .retrieve()
+                            .bodyToMono(JsonNode.class)
+                            .block())
+                    .filter(j -> j.hasNonNull("email"))
+                    .map(j -> j.get("email").asText())
+                    .filter(s -> !s.isBlank());
+        } catch (Exception ex) {
+            log.warn("Could not fetch Google userinfo email: {}", ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
     private List<List<String>> fetchRowsFromGoogleSheets(SheetConnection conn) {
-        boolean configured = Optional.ofNullable(appProperties.getGoogle().getClientId()).filter(s -> !s.isBlank()).isPresent()
-                && Optional.ofNullable(conn.getSpreadsheetId()).filter(id -> !"PENDING_SHEET_ID".equals(id)).isPresent();
-        if (!configured) {
-            return List.of(EXPECTED_HEADERS);
+        boolean oauthConfigured = Optional.ofNullable(appProperties.getGoogle().getClientId())
+                .filter(s -> !s.isBlank())
+                .isPresent();
+        boolean sheetLinked = Optional.ofNullable(conn.getSpreadsheetId())
+                .filter(id -> !id.isBlank() && !"PENDING_SHEET_ID".equals(id))
+                .isPresent();
+        if (!oauthConfigured) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "Hệ thống chưa cấu hình Google OAuth (GOOGLE_CLIENT_ID).");
+        }
+        if (!sheetLinked) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "Chưa nhập đường dẫn Google Sheet hợp lệ để đồng bộ.");
         }
         String accessToken = cryptoService.decrypt(conn.getAccessTokenEnc());
         String range = conn.getTabName() + "!A1:J1000";

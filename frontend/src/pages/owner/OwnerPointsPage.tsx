@@ -1,46 +1,76 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Coins, Gift, Lock, QrCode, ShoppingBag } from 'lucide-react';
-import { buyOwnerPointsApi, fetchOwnerPointsApi } from '../../lib/services';
+import { AlertTriangle, Coins, Copy, ExternalLink, Gift, Lock, QrCode, ShoppingBag } from 'lucide-react';
+import {
+  buyOwnerPointsQrApi,
+  fetchOwnerPointsApi,
+  type PointPurchaseQr,
+} from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { formatDateTimeVn, formatVnd } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/common/Modal';
-import type { PointTxType } from '../../types/domain';
+import { VietQrCode } from '../../components/common/VietQrCode';
+import { PointTxType } from '../../types/domain';
 
 const TX_TYPE_META: Record<PointTxType, { label: string; className: string }> = {
-  MONTHLY_GRANT: { label: 'Cấp miễn phí tháng', className: 'bg-emerald-100 text-emerald-800' },
-  PURCHASE: { label: 'Mua gói điểm', className: 'bg-blue-100 text-blue-800' },
-  RESERVE: { label: 'Tạm giữ đăng kèo', className: 'bg-amber-100 text-amber-800' },
-  RELEASE: { label: 'Hoàn điểm tạm giữ', className: 'bg-emerald-50 text-emerald-700' },
-  CHARGE: { label: 'Trừ điểm trận xong', className: 'bg-slate-200 text-slate-800' },
-  ADJUST: { label: 'Điều chỉnh Admin', className: 'bg-indigo-100 text-indigo-800' },
+  [PointTxType.MONTHLY_GRANT]: { label: 'Cấp miễn phí tháng', className: 'bg-emerald-100 text-emerald-800' },
+  [PointTxType.PURCHASE]: { label: 'Mua gói điểm', className: 'bg-blue-100 text-blue-800' },
+  [PointTxType.RESERVE]: { label: 'Tạm giữ đăng kèo', className: 'bg-amber-100 text-amber-800' },
+  [PointTxType.RELEASE]: { label: 'Hoàn điểm tạm giữ', className: 'bg-emerald-50 text-emerald-700' },
+  [PointTxType.CHARGE]: { label: 'Trừ điểm trận xong', className: 'bg-slate-200 text-slate-800' },
+  [PointTxType.ADJUST]: { label: 'Điều chỉnh Admin', className: 'bg-indigo-100 text-indigo-800' },
 };
 
 export default function OwnerPointsPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [buyingPkgId, setBuyingPkgId] = useState<string | null>(null);
+  const [activeQr, setActiveQr] = useState<PointPurchaseQr | null>(null);
+  const initialPaidPointsRef = useRef<number | null>(null);
 
   const { data: points, isLoading } = useQuery({
     queryKey: ['owner-points'],
     queryFn: fetchOwnerPointsApi,
+    refetchInterval: activeQr ? 5000 : false,
   });
 
-  const purchaseMutation = useMutation({
-    mutationFn: (pkgId: string) => buyOwnerPointsApi(pkgId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['owner-points'] });
-      setBuyingPkgId(null);
-      showToast('Đã xác nhận thanh toán VietQR và cộng điểm vào tài khoản!');
+  // Automatically close QR modal & notify once PayOS webhook credits the purchased points
+  useEffect(() => {
+    if (
+      activeQr &&
+      points &&
+      initialPaidPointsRef.current !== null &&
+      points.paidPoints > initialPaidPointsRef.current
+    ) {
+      setActiveQr(null);
+      initialPaidPointsRef.current = null;
+      showToast('Đã nhận thanh toán VietQR và cộng điểm vào tài khoản!');
+    }
+  }, [activeQr, points, showToast]);
+
+  const createQrMutation = useMutation({
+    mutationFn: (pkgId: string) => buyOwnerPointsQrApi(pkgId),
+    onSuccess: (qr) => {
+      initialPaidPointsRef.current = points?.paidPoints ?? 0;
+      setActiveQr(qr);
     },
+    onError: (err: unknown) =>
+      showToast(extractApiErrorMessage(err, 'Không thể tạo mã VietQR mua gói điểm.'), 'error'),
   });
+
+  async function copyOrderCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast(`Đã sao chép mã đơn "${code}"`);
+    } catch {
+      showToast('Không thể tự động sao chép.', 'warning');
+    }
+  }
 
   if (isLoading || !points) {
     return <div className="h-72 rounded-xl bg-white border border-slate-200 animate-pulse" />;
   }
-
-  const selectedPkg = points.packages.find((p) => p.id === buyingPkgId);
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -103,7 +133,7 @@ export default function OwnerPointsPage() {
         </div>
       </section>
 
-      {/* Buy Point Packages via VietQR */}
+      {/* Buy Point Packages via Real PayOS VietQR */}
       <section className="space-y-3">
         <h2 className="font-bold text-base text-slate-900 flex items-center gap-2">
           <ShoppingBag className="w-5 h-5 text-emerald-600" />
@@ -131,11 +161,12 @@ export default function OwnerPointsPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setBuyingPkgId(pkg.id)}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-sm font-bold"
+                disabled={createQrMutation.isPending}
+                onClick={() => createQrMutation.mutate(pkg.id)}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-2.5 text-sm font-bold"
               >
                 <QrCode className="w-4 h-4" />
-                <span>Mua ngay qua VietQR</span>
+                <span>{createQrMutation.isPending ? 'Đang tạo mã QR...' : 'Mua ngay qua VietQR'}</span>
               </button>
             </div>
           ))}
@@ -147,93 +178,123 @@ export default function OwnerPointsPage() {
         <div className="px-5 py-4 border-b border-slate-200">
           <h2 className="font-bold text-base text-slate-900">Lịch sử biến động điểm</h2>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
-                <th className="px-4 py-3 font-semibold">Thời gian</th>
-                <th className="px-4 py-3 font-semibold">Loại giao dịch</th>
-                <th className="px-4 py-3 font-semibold">Ghi chú</th>
-                <th className="px-4 py-3 font-semibold text-right">Điểm</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {points.transactions.map((tx) => {
-                const meta = TX_TYPE_META[tx.type];
-                const positive = tx.points > 0;
-                return (
-                  <tr key={tx.id}>
-                    <td className="px-4 py-3 text-xs text-slate-500 tabular-nums whitespace-nowrap">
-                      {formatDateTimeVn(tx.createdAt)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${meta.className}`}>
-                        {meta.label}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-800">{tx.note}</td>
-                    <td
-                      className={`px-4 py-3 text-right font-bold tabular-nums ${
-                        positive ? 'text-emerald-700' : 'text-slate-900'
-                      }`}
-                    >
-                      {positive ? '+' : ''}
-                      {tx.points}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        {points.transactions.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">Chưa có giao dịch điểm nào.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
+                  <th className="px-4 py-3 font-semibold">Thời gian</th>
+                  <th className="px-4 py-3 font-semibold">Loại giao dịch</th>
+                  <th className="px-4 py-3 font-semibold">Ghi chú</th>
+                  <th className="px-4 py-3 font-semibold text-right">Điểm</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {points.transactions.map((tx) => {
+                  const meta = TX_TYPE_META[tx.type];
+                  const positive = tx.points > 0;
+                  return (
+                    <tr key={tx.id}>
+                      <td className="px-4 py-3 text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                        {formatDateTimeVn(tx.createdAt)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${meta.className}`}>
+                          {meta.label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-slate-800">{tx.note}</td>
+                      <td
+                        className={`px-4 py-3 text-right font-bold tabular-nums ${
+                          positive ? 'text-emerald-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {positive ? '+' : ''}
+                        {tx.points}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
-      {/* VietQR Purchase Modal */}
+      {/* Real PayOS VietQR Purchase Modal */}
       <Modal
-        open={Boolean(selectedPkg)}
-        onClose={() => setBuyingPkgId(null)}
-        title={`Thanh toán VietQR · ${selectedPkg?.name ?? ''}`}
-        subtitle="Điểm sẽ được cộng tự động sau tối đa 60 giây khi chuyển khoản đúng nội dung"
+        open={Boolean(activeQr)}
+        onClose={() => {
+          setActiveQr(null);
+          queryClient.invalidateQueries({ queryKey: ['owner-points'] });
+        }}
+        title={`Thanh toán VietQR · ${activeQr?.packageName ?? ''}`}
+        subtitle="Điểm sẽ được cộng tự động ngay khi PayOS xác nhận giao dịch chuyển khoản"
       >
-        {selectedPkg && (
+        {activeQr && (
           <div className="space-y-4">
             <div className="flex flex-col items-center gap-2 py-2">
-              <div className="w-44 h-44 rounded-xl border-2 border-slate-200 bg-slate-50 flex flex-col items-center justify-center gap-2">
-                <QrCode className="w-16 h-16 text-slate-800" />
-                <span className="text-xs font-bold text-emerald-700">VietQR · Mua điểm Chủ sân</span>
-              </div>
+              <VietQrCode
+                payload={activeQr.qrPayload}
+                codeLabel={activeQr.gatewayOrderCode}
+                caption={`PayOS · +${activeQr.points} điểm`}
+              />
+              {activeQr.checkoutUrl?.startsWith('https://') && (
+                <a
+                  href={activeQr.checkoutUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:underline"
+                >
+                  <span>Mở trang thanh toán PayOS</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
             </div>
 
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-slate-600">Số tiền thanh toán</span>
                 <span className="font-extrabold text-emerald-700 tabular-nums">
-                  {formatVnd(selectedPkg.price)}
+                  {formatVnd(activeQr.amount)}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Nội dung chuyển khoản</span>
-                <span className="font-mono font-bold text-slate-900">
-                  DIEM {selectedPkg.points} PHUNHUAN
-                </span>
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-slate-600">Mã đơn PayOS</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-bold text-slate-900">{activeQr.gatewayOrderCode}</span>
+                  <button
+                    type="button"
+                    onClick={() => copyOrderCode(activeQr.gatewayOrderCode)}
+                    className="p-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-slate-700"
+                    aria-label="Sao chép mã đơn"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex justify-between text-xs text-slate-500">
+                <span>Hết hạn lúc</span>
+                <span className="tabular-nums font-medium">{formatDateTimeVn(activeQr.expiresAt)}</span>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <p className="text-xs text-slate-500 text-center">
+              Hệ thống đang tự động kiểm tra trạng thái thanh toán mỗi 5 giây...
+            </p>
+
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setBuyingPkgId(null)}
-                className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700"
+                onClick={() => {
+                  queryClient.invalidateQueries({ queryKey: ['owner-points'] });
+                  setActiveQr(null);
+                }}
+                className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Đóng
-              </button>
-              <button
-                type="button"
-                disabled={purchaseMutation.isPending}
-                onClick={() => purchaseMutation.mutate(selectedPkg.id)}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
-              >
-                {purchaseMutation.isPending ? 'Đang xác nhận...' : 'Xác nhận đã chuyển (Demo)'}
               </button>
             </div>
           </div>

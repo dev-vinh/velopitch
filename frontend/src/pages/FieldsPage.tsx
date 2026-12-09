@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Calendar, MapPin, Phone, Search } from 'lucide-react';
 import { fetchFieldsApi } from '../lib/services';
 import { formatPitchType, formatVnd, HCMC_DISTRICTS } from '../lib/format';
-import type { PitchType } from '../types/domain';
+import { PitchType } from '../types/domain';
 
 export default function FieldsPage() {
   const [district, setDistrict] = useState('');
@@ -63,10 +63,10 @@ export default function FieldsPage() {
             className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:bg-white focus:border-emerald-600 focus:outline-none"
           >
             <option value="">Tất cả loại sân</option>
-            <option value="S5">Sân 5</option>
-            <option value="S7">Sân 7</option>
-            <option value="S11">Sân 11</option>
-            <option value="FUTSAL">Futsal</option>
+            <option value={PitchType.S5}>Sân 5</option>
+            <option value={PitchType.S7}>Sân 7</option>
+            <option value={PitchType.S11}>Sân 11</option>
+            <option value={PitchType.FUTSAL}>Futsal</option>
           </select>
         </div>
       </section>

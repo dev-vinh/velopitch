@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -17,6 +17,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { fetchOwnerPointsApi } from '../../lib/services';
+import { ApprovalStatus, UserRole } from '../../types/domain';
+
+function getOwnerApprovalLabel(status?: ApprovalStatus): string {
+  if (status === ApprovalStatus.PENDING) return 'Chờ Admin duyệt';
+  if (status === ApprovalStatus.REJECTED) return 'Hồ sơ bị từ chối';
+  return 'Đã duyệt hoạt động';
+}
 
 const OWNER_NAV = [
   { to: '/chu-san', label: 'Tổng quan', icon: LayoutDashboard, exact: true },
@@ -32,16 +39,34 @@ const OWNER_NAV = [
 export function OwnerLayout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, isLoading, logout } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const isOwner = user?.role === UserRole.OWNER;
 
   const { data: points } = useQuery({
     queryKey: ['owner-points'],
     queryFn: fetchOwnerPointsApi,
+    enabled: isOwner && user?.ownerApprovalStatus !== ApprovalStatus.PENDING,
   });
 
-  const availablePoints = points?.availablePoints ?? 90;
-  const lowPoints = availablePoints < 30;
+  if (isLoading) {
+    return <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">Đang xác thực...</div>;
+  }
+
+  if (!user || !isOwner) {
+    return <Navigate to="/dang-nhap" replace />;
+  }
+
+  const availablePoints = points?.availablePoints ?? 0;
+  const lowPoints = Boolean(points) && availablePoints < 30;
+  const ownerDisplayName = user.businessName || user.fullName;
+  const ownerInitials = ownerDisplayName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
 
   const renderNav = (onSelect?: () => void) => (
     <div className="flex flex-col justify-between h-full">
@@ -94,14 +119,14 @@ export function OwnerLayout() {
       <div className="border-t border-slate-200 pt-4 space-y-2">
         <div className="flex items-center gap-2.5 px-2">
           <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center text-xs font-bold shrink-0">
-            PN
+            {ownerInitials}
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-900 truncate">
-              {user?.businessName ?? 'Cụm sân Phú Nhuận'}
+              {ownerDisplayName}
             </p>
             <p className="text-[11px] text-slate-500 truncate">
-              {user?.ownerApprovalStatus === 'PENDING' ? 'Chờ Admin duyệt' : 'Đã duyệt hoạt động'}
+              {getOwnerApprovalLabel(user.ownerApprovalStatus)}
             </p>
           </div>
         </div>

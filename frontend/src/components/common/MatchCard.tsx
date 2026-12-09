@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Calendar, MapPin, Shield, Users } from 'lucide-react';
-import type { Match } from '../../types/domain';
+import { MatchCreatedByType, MatchStatus, type Match } from '../../types/domain';
 import {
   formatDateVn,
   formatTeamLevel,
@@ -14,14 +14,14 @@ interface MatchCardProps {
   ctaLabel?: string;
 }
 
-export function MatchCard({ match, ctaLabel }: MatchCardProps) {
-  const actionText =
-    ctaLabel ??
-    (match.status === 'OPEN'
-      ? 'Xem & Nhận kèo'
-      : match.status === 'MATCHED'
-        ? 'Xem & Cọc ngay'
-        : 'Xem chi tiết');
+function getDefaultActionLabel(status: MatchStatus): string {
+  if (status === MatchStatus.OPEN) return 'Xem & Nhận kèo';
+  if (status === MatchStatus.MATCHED) return 'Xem & Cọc ngay';
+  return 'Xem chi tiết';
+}
+
+export function MatchCard({ match, ctaLabel }: Readonly<MatchCardProps>) {
+  const actionText = ctaLabel ?? getDefaultActionLabel(match.status);
 
   return (
     <article className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm hover:border-emerald-300 transition-colors flex flex-col gap-3">
@@ -30,7 +30,7 @@ export function MatchCard({ match, ctaLabel }: MatchCardProps) {
         <div className="flex flex-wrap items-center gap-1.5">
           <PitchTypeBadge type={match.pitchType} />
           <MatchStatusBadge status={match.status} />
-          {match.createdByType === 'OWNER' && <OwnerPostedBadge />}
+          {match.createdByType === MatchCreatedByType.OWNER && <OwnerPostedBadge />}
         </div>
         <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
           #{match.code}
@@ -103,7 +103,7 @@ export function MatchCard({ match, ctaLabel }: MatchCardProps) {
         </div>
 
         <Link
-          to={match.status === 'MATCHED' ? `/keo/${match.code}/coc` : `/keo/${match.code}`}
+          to={match.status === MatchStatus.MATCHED ? `/keo/${match.code}/coc` : `/keo/${match.code}`}
           className="shrink-0 inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap"
         >
           {actionText}

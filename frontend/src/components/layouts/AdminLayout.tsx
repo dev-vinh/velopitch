@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -23,28 +23,49 @@ import {
   fetchAdminWithdrawalsApi,
   fetchSuspiciousPaymentsApi,
 } from '../../lib/services';
+import { ApprovalStatus, PaymentRequestStatus, UserRole, WithdrawalStatus } from '../../types/domain';
 
 export function AdminLayout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, isLoading, logout } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  const isAdmin = user?.role === UserRole.ADMIN;
+
   const { data: pendingOwners = [] } = useQuery({
-    queryKey: ['admin-owners', 'PENDING'],
-    queryFn: () => fetchAdminOwnersApi('PENDING'),
+    queryKey: ['admin-owners', ApprovalStatus.PENDING],
+    queryFn: () => fetchAdminOwnersApi(ApprovalStatus.PENDING),
+    enabled: isAdmin,
   });
   const { data: suspicious = [] } = useQuery({
     queryKey: ['admin-suspicious'],
     queryFn: fetchSuspiciousPaymentsApi,
+    enabled: isAdmin,
   });
   const { data: withdrawals = [] } = useQuery({
     queryKey: ['admin-withdrawals'],
     queryFn: fetchAdminWithdrawalsApi,
+    enabled: isAdmin,
   });
 
-  const pendingSuspicious = suspicious.filter((s) => s.status === 'SUSPICIOUS').length;
-  const pendingWithdrawals = withdrawals.filter((w) => w.status === 'REQUESTED').length;
+  if (isLoading) {
+    return <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">Đang xác thực...</div>;
+  }
+
+  if (!user || !isAdmin) {
+    return <Navigate to="/dang-nhap" replace />;
+  }
+
+  const adminInitials = user.fullName
+    .split(/\s+/)
+    .slice(-2)
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase();
+
+  const pendingSuspicious = suspicious.filter((s) => s.status === PaymentRequestStatus.SUSPICIOUS).length;
+  const pendingWithdrawals = withdrawals.filter((w) => w.status === WithdrawalStatus.REQUESTED).length;
 
   const navItems = [
     { to: '/admin/chu-san', label: 'Duyệt chủ sân', icon: UserCheck, badge: pendingOwners.length },
@@ -103,14 +124,14 @@ export function AdminLayout() {
       <div className="border-t border-slate-800 pt-4 space-y-2">
         <div className="flex items-center gap-2.5 px-2">
           <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
-            AD
+            {adminInitials}
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold text-white truncate">
-              {user?.fullName ?? 'Admin Vận hành'}
+              {user.fullName}
             </p>
             <p className="text-[11px] text-slate-400 truncate">
-              {user?.email ?? 'admin@velopitch.vn'}
+              {user.email}
             </p>
           </div>
         </div>

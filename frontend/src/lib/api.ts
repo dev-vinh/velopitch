@@ -1,98 +1,97 @@
 import axios, { InternalAxiosRequestConfig } from 'axios';
+import type { AuthResponse } from '../types/domain';
+
+export const API_BASE_URL =
+  ((import.meta.env?.VITE_API_BASE_URL as string | undefined) || '/api/v1').replace(/\/$/, '');
+
+// Keep access token strictly in memory (never in localStorage/sessionStorage)
+// to prevent Browser Storage Poisoning & XSS token exfiltration.
+// Persistent sessions are restored safely via the httpOnly vp_refresh_token cookie.
+let inMemoryAccessToken: string | null = null;
+
+export function getAccessToken(): string | null {
+  return inMemoryAccessToken;
+}
+
+export function setAccessToken(token: string | null): void {
+  inMemoryAccessToken = token;
+}
 
 export const api = axios.create({
-  baseURL: '/api/v1',
+  baseURL: API_BASE_URL,
   withCredentials: true,
-  timeout: 4500,
+  timeout: 15000,
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('accessToken');
-  if (token && !token.startsWith('demo-')) {
-    config.headers.Authorization = `Bearer ${token}`;
+  if (inMemoryAccessToken) {
+    config.headers.Authorization = `Bearer ${inMemoryAccessToken}`;
   }
   return config;
 });
 
-let refreshPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<AuthResponse | null> | null = null;
+
+/**
+ * Deduplicated session refresh using the httpOnly vp_refresh_token cookie.
+ * Prevents duplicate concurrent refresh calls (e.g. React StrictMode or parallel 401s)
+ * from triggering backend refresh-token reuse revocation.
+ */
+export function refreshSession(): Promise<AuthResponse | null> {
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post<AuthResponse>(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true })
+      .then((res) => {
+        setAccessToken(res.data.accessToken);
+        return res.data;
+      })
+      .catch(() => {
+        setAccessToken(null);
+        return null;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
 
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const original = error?.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
     const status = error?.response?.status;
-    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('accessToken') : null;
 
-    // Auto-rotate access token using httpOnly refresh_token cookie on 401
+    // Auto-rotate access token using httpOnly vp_refresh_token cookie on 401
     if (
       status === 401 &&
       original &&
       !original._retry &&
-      token &&
-      !token.startsWith('demo-') &&
+      inMemoryAccessToken &&
       !original.url?.includes('/auth/login') &&
-      !original.url?.includes('/auth/refresh')
+      !original.url?.includes('/auth/refresh') &&
+      !original.url?.includes('/auth/logout')
     ) {
       original._retry = true;
-      try {
-        if (!refreshPromise) {
-          refreshPromise = axios
-            .post<{ accessToken: string }>('/api/v1/auth/refresh', {}, { withCredentials: true })
-            .then((res) => {
-              const newToken = res.data.accessToken;
-              localStorage.setItem('accessToken', newToken);
-              return newToken;
-            })
-            .catch(() => null)
-            .finally(() => {
-              refreshPromise = null;
-            });
-        }
-        const nextToken = await refreshPromise;
-        if (nextToken) {
-          original.headers.Authorization = `Bearer ${nextToken}`;
-          return api(original);
-        }
-      } catch {
-        // fall through
+      const refreshed = await refreshSession();
+      if (refreshed?.accessToken) {
+        original.headers.Authorization = `Bearer ${refreshed.accessToken}`;
+        return api(original);
       }
     }
     return Promise.reject(error);
   },
 );
 
-function isRealBackendApiError(data: unknown): boolean {
-  return (
-    typeof data === 'object' &&
-    data !== null &&
-    'code' in data &&
-    typeof (data as { code?: unknown }).code === 'string' &&
-    'message' in data
-  );
-}
-
-/**
- * Determine whether a failed API call should fall back to local mock store.
- * Never swallows real backend business/validation errors (ApiError JSON with 400/403/409/422).
- * Properly handles Vite dev proxy 500 (empty body when backend port 8080 is offline).
- */
-export function shouldFallbackToMock(err: unknown): boolean {
-  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('accessToken') : null;
-  if (token && token.startsWith('demo-')) {
-    return true;
+export function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data as { message?: string; details?: Record<string, string> } | undefined;
+    if (data?.message && typeof data.message === 'string') {
+      return data.message;
+    }
   }
-  if (!axios.isAxiosError(err)) {
-    return false;
+  if (err instanceof Error && err.message) {
+    return err.message;
   }
-  if (!err.response) {
-    return true;
-  }
-  const { status, data } = err.response;
-  if (status === 404 || status === 405 || status === 501 || status === 502 || status === 503 || status === 504) {
-    return true;
-  }
-  if (status === 500 && !isRealBackendApiError(data)) {
-    return true;
-  }
-  return false;
+  return fallback;
 }

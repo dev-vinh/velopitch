@@ -1,11 +1,15 @@
 package com.velopitch.sheetsync.web;
 
+import com.velopitch.common.config.AppProperties;
 import com.velopitch.sheetsync.service.SheetSyncService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.net.URI;
 import java.util.UUID;
 
 @RestController
@@ -14,6 +18,7 @@ import java.util.UUID;
 public class SheetSyncController {
 
     private final SheetSyncService sheetSyncService;
+    private final AppProperties appProperties;
 
     @GetMapping("/sheet-sync")
     public SheetSyncDtos.SheetConnectionDto getConnection(Authentication auth) {
@@ -27,9 +32,11 @@ public class SheetSyncController {
     }
 
     @GetMapping("/sheet/callback")
-    public SheetSyncDtos.SheetConnectionDto oauthCallback(@RequestParam String code,
-                                                          @RequestParam String state) {
-        return sheetSyncService.handleOAuthCallback(code, state);
+    public ResponseEntity<Void> oauthCallback(@RequestParam String code,
+                                              @RequestParam String state) {
+        sheetSyncService.handleOAuthCallback(code, state);
+        URI redirect = URI.create(appProperties.getBaseUrl() + "/chu-san/google-sheet?connected=1");
+        return ResponseEntity.status(HttpStatus.FOUND).location(redirect).build();
     }
 
     @PutMapping("/sheet-sync")

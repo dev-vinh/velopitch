@@ -14,7 +14,7 @@ import {
 import { fetchFieldsApi, fetchMatchesApi } from '../lib/services';
 import { formatPitchType, formatVnd, HCMC_DISTRICTS } from '../lib/format';
 import { MatchCard } from '../components/common/MatchCard';
-import type { PitchType } from '../types/domain';
+import { MatchStatus, PitchType } from '../types/domain';
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -23,8 +23,8 @@ export default function HomePage() {
   const [date, setDate] = useState('');
 
   const { data: openMatches = [], isLoading: loadingMatches } = useQuery({
-    queryKey: ['matches', { status: 'OPEN' }],
-    queryFn: () => fetchMatchesApi({ status: 'OPEN' }),
+    queryKey: ['matches', { status: MatchStatus.OPEN }],
+    queryFn: () => fetchMatchesApi({ status: MatchStatus.OPEN }),
   });
 
   const { data: fields = [], isLoading: loadingFields } = useQuery({
@@ -43,6 +43,116 @@ export default function HomePage() {
     if (date) params.set('date', date);
     const qs = params.toString();
     navigate(qs ? `/keo?${qs}` : '/keo');
+  }
+
+  let hotMatchesContent;
+  if (loadingMatches) {
+    hotMatchesContent = (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {[1, 2, 3].map((i) => (
+          <div key={i} className="h-52 rounded-xl bg-white border border-slate-200 animate-pulse" />
+        ))}
+      </div>
+    );
+  } else if (hotMatches.length === 0) {
+    hotMatchesContent = (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-3">
+        <p className="font-bold text-slate-900">Hiện chưa có kèo nào đang tìm đối</p>
+        <p className="text-sm text-slate-600">Hãy là đội đầu tiên mở kèo mới trên VeloPitch.</p>
+        <Link
+          to="/keo/tao"
+          className="inline-flex px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+        >
+          Tạo kèo ngay
+        </Link>
+      </div>
+    );
+  } else {
+    hotMatchesContent = (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {hotMatches.map((match) => (
+          <MatchCard key={match.id} match={match} />
+        ))}
+      </div>
+    );
+  }
+
+  let featuredFieldsContent;
+  if (loadingFields) {
+    featuredFieldsContent = (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {[1, 2, 3, 4].map((i) => (
+          <div key={i} className="h-64 rounded-xl bg-white border border-slate-200 animate-pulse" />
+        ))}
+      </div>
+    );
+  } else if (featuredFields.length === 0) {
+    featuredFieldsContent = (
+      <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+        Chưa có cụm sân nào được kích hoạt trên hệ thống.
+      </div>
+    );
+  } else {
+    featuredFieldsContent = (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {featuredFields.map((field) => {
+          const pitchTypes = Array.from(new Set(field.pitches.map((p) => p.pitchType)));
+          return (
+            <Link
+              key={field.id}
+              to={`/san/${field.id}`}
+              className="group bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm hover:border-emerald-300 transition-colors flex flex-col"
+            >
+              <div className="relative h-36 bg-slate-200 overflow-hidden">
+                {field.images[0] ? (
+                  <img
+                    src={field.images[0]}
+                    alt={field.name}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-slate-400 text-xs">
+                    Ảnh sân bóng
+                  </div>
+                )}
+                <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-emerald-50/95 text-emerald-800 text-[11px] font-bold shadow-sm tabular-nums">
+                  {field.openSlots7Days} slot trống 7 ngày
+                </span>
+              </div>
+              <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5" />
+                    {field.district}
+                  </p>
+                  <h3 className="font-bold text-sm text-slate-900 mt-0.5 line-clamp-1">
+                    {field.name}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{field.address}</p>
+                </div>
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1">
+                    {pitchTypes.map((pt) => (
+                      <span
+                        key={pt}
+                        className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold"
+                      >
+                        {formatPitchType(pt)}
+                      </span>
+                    ))}
+                  </div>
+                  {field.minPrice && (
+                    <span className="text-xs font-bold text-slate-900 tabular-nums shrink-0">
+                      Từ {formatVnd(field.minPrice)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    );
   }
 
   return (
@@ -177,19 +287,7 @@ export default function HomePage() {
           </Link>
         </div>
 
-        {loadingMatches ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-52 rounded-xl bg-white border border-slate-200 animate-pulse" />
-            ))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {hotMatches.map((match) => (
-              <MatchCard key={match.id} match={match} />
-            ))}
-          </div>
-        )}
+        {hotMatchesContent}
       </section>
 
       {/* Featured Fields */}
@@ -207,72 +305,7 @@ export default function HomePage() {
           </Link>
         </div>
 
-        {loadingFields ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-64 rounded-xl bg-white border border-slate-200 animate-pulse" />
-            ))}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {featuredFields.map((field) => {
-              const pitchTypes = Array.from(new Set(field.pitches.map((p) => p.pitchType)));
-              return (
-                <Link
-                  key={field.id}
-                  to={`/san/${field.id}`}
-                  className="group bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm hover:border-emerald-300 transition-colors flex flex-col"
-                >
-                  <div className="relative h-36 bg-slate-200 overflow-hidden">
-                    {field.images[0] ? (
-                      <img
-                        src={field.images[0]}
-                        alt={field.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-slate-400 text-xs">
-                        Ảnh sân bóng
-                      </div>
-                    )}
-                    <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-full bg-emerald-50/95 text-emerald-800 text-[11px] font-bold shadow-sm tabular-nums">
-                      {field.openSlots7Days} slot trống 7 ngày
-                    </span>
-                  </div>
-                  <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1">
-                        <MapPin className="w-3.5 h-3.5" />
-                        {field.district}
-                      </p>
-                      <h3 className="font-bold text-sm text-slate-900 mt-0.5 line-clamp-1">
-                        {field.name}
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{field.address}</p>
-                    </div>
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                      <div className="flex flex-wrap gap-1">
-                        {pitchTypes.map((pt) => (
-                          <span
-                            key={pt}
-                            className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold"
-                          >
-                            {formatPitchType(pt)}
-                          </span>
-                        ))}
-                      </div>
-                      {field.minPrice && (
-                        <span className="text-xs font-bold text-slate-900 tabular-nums shrink-0">
-                          Từ {formatVnd(field.minPrice)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        )}
+        {featuredFieldsContent}
       </section>
     </div>
   );

@@ -16,6 +16,14 @@ import {
   VN_TZ,
 } from '../lib/format';
 import { PitchTypeBadge } from '../components/common/StatusBadge';
+import { SlotStatus } from '../types/domain';
+
+function getSlotBookableLabel(status: SlotStatus, openAndBookable: boolean): string {
+  if (status === SlotStatus.CONFIRMED) return 'Đã đặt';
+  if (status === SlotStatus.HELD) return 'Đang giữ chỗ';
+  if (status === SlotStatus.CLOSED) return 'Đã đóng';
+  return openAndBookable ? 'Còn trống → Tạo kèo' : 'Sát giờ (<4h)';
+}
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -143,11 +151,11 @@ export default function FieldDetailPage() {
               <p className="text-sm text-slate-600 leading-relaxed">{field.description}</p>
             )}
 
-            {field.amenities && field.amenities.length > 0 && (
+            {(field.amenities?.length ?? 0) > 0 && (
               <div className="pt-2">
                 <p className="text-xs font-bold text-slate-700 mb-2">Tiện ích tại sân</p>
                 <div className="flex flex-wrap gap-2">
-                  {field.amenities.map((a) => (
+                  {field.amenities?.map((a) => (
                     <span
                       key={a}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700"
@@ -229,7 +237,7 @@ export default function FieldDetailPage() {
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
                       {pitchSlots.map((slot) => {
-                        const openAndBookable = slot.status === 'OPEN' && isSlotBookable(slot.startAt);
+                        const openAndBookable = slot.status === SlotStatus.OPEN && isSlotBookable(slot.startAt);
                         return (
                           <button
                             key={slot.id}
@@ -252,15 +260,7 @@ export default function FieldDetailPage() {
                               {formatVnd(slot.price)}
                             </p>
                             <p className="mt-0.5 text-[11px] font-medium">
-                              {slot.status !== 'OPEN'
-                                ? slot.status === 'CONFIRMED'
-                                  ? 'Đã đặt'
-                                  : slot.status === 'HELD'
-                                    ? 'Đang giữ chỗ'
-                                    : 'Đã đóng'
-                                : openAndBookable
-                                  ? 'Còn trống → Tạo kèo'
-                                  : 'Sát giờ (<4h)'}
+                              {getSlotBookableLabel(slot.status, openAndBookable)}
                             </p>
                           </button>
                         );

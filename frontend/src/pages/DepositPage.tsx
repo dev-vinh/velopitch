@@ -2,19 +2,22 @@ import { useEffect } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertCircle,
   ArrowLeft,
   CheckCircle2,
   Clock,
   Copy,
+  ExternalLink,
   Lock,
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
+import { API_BASE_URL, extractApiErrorMessage, getAccessToken } from '../lib/api';
 import {
   fetchDepositQrApi,
   fetchMatchByCodeApi,
   fetchWalletApi,
-  payDepositApi,
+  payDepositWithWalletApi,
 } from '../lib/services';
 import {
   canPayWithWallet,
@@ -26,86 +29,45 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { MatchStatusBadge } from '../components/common/StatusBadge';
-import { CountdownTimer } from '../components/common/CountdownTimer';
-
-/** Crisp deterministic VietQR SVG placeholder representing PayOS VietQR */
-function VietQrGraphic({ code }: { code: string }) {
-  return (
-    <div className="w-52 h-52 rounded-xl border-2 border-slate-200 bg-white p-3 flex flex-col items-center justify-between shadow-inner">
-      <div className="w-full flex items-center justify-between text-[10px] font-bold">
-        <span className="text-emerald-700 tracking-wide">VietQR</span>
-        <span className="text-slate-400 font-mono">{code}</span>
-      </div>
-      <svg viewBox="0 0 120 120" className="w-36 h-36 text-slate-900" aria-label={`Mã VietQR cho kèo ${code}`}>
-        {/* Corner Finder Patterns */}
-        <rect x="6" y="6" width="30" height="30" rx="3" fill="none" stroke="currentColor" strokeWidth="5" />
-        <rect x="14" y="14" width="14" height="14" rx="1.5" fill="currentColor" />
-        <rect x="84" y="6" width="30" height="30" rx="3" fill="none" stroke="currentColor" strokeWidth="5" />
-        <rect x="92" y="14" width="14" height="14" rx="1.5" fill="currentColor" />
-        <rect x="6" y="84" width="30" height="30" rx="3" fill="none" stroke="currentColor" strokeWidth="5" />
-        <rect x="14" y="92" width="14" height="14" rx="1.5" fill="currentColor" />
-        {/* Data Modules */}
-        <rect x="44" y="8" width="6" height="6" fill="currentColor" />
-        <rect x="56" y="8" width="12" height="6" fill="currentColor" />
-        <rect x="44" y="20" width="12" height="6" fill="currentColor" />
-        <rect x="64" y="20" width="10" height="6" fill="currentColor" />
-        <rect x="44" y="32" width="6" height="10" fill="currentColor" />
-        <rect x="56" y="32" width="18" height="6" fill="currentColor" />
-        <rect x="8" y="46" width="12" height="6" fill="currentColor" />
-        <rect x="26" y="46" width="10" height="12" fill="currentColor" />
-        <rect x="44" y="46" width="32" height="28" rx="4" fill="#ECFDF5" stroke="#059669" strokeWidth="2.5" />
-        <text x="60" y="64" textAnchor="middle" fontSize="11" fontWeight="800" fill="#059669">
-          VP
-        </text>
-        <rect x="84" y="46" width="10" height="12" fill="currentColor" />
-        <rect x="100" y="46" width="14" height="6" fill="currentColor" />
-        <rect x="8" y="60" width="10" height="14" fill="currentColor" />
-        <rect x="24" y="66" width="14" height="8" fill="currentColor" />
-        <rect x="84" y="66" width="18" height="8" fill="currentColor" />
-        <rect x="106" y="60" width="8" height="14" fill="currentColor" />
-        <rect x="44" y="82" width="14" height="8" fill="currentColor" />
-        <rect x="64" y="82" width="12" height="14" fill="currentColor" />
-        <rect x="84" y="84" width="12" height="10" fill="currentColor" />
-        <rect x="102" y="84" width="12" height="12" fill="currentColor" />
-        <rect x="44" y="96" width="10" height="16" fill="currentColor" />
-        <rect x="60" y="102" width="16" height="10" fill="currentColor" />
-        <rect x="84" y="100" width="14" height="12" fill="currentColor" />
-        <rect x="104" y="102" width="10" height="10" fill="currentColor" />
-      </svg>
-      <span className="text-[11px] font-bold text-emerald-700">PayOS · VeloPitch Escrow</span>
-    </div>
-  );
-}
+import { CountdownTimer, CountdownVariant } from '../components/common/CountdownTimer';
+import { VietQrCode } from '../components/common/VietQrCode';
+import { DepositStatus, MatchStatus } from '../types/domain';
 
 export default function DepositPage() {
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user, isDemoMode } = useAuth();
+  const { user } = useAuth();
   const { showToast } = useToast();
 
-  // Poll every 5 seconds as fallback alongside live SSE stream
+  // Poll every 5 seconds alongside live SSE stream
   const { data: match, isLoading } = useQuery({
     queryKey: ['match', code],
     queryFn: () => fetchMatchByCodeApi(code),
     refetchInterval: 5000,
   });
 
-  // Fetch dynamic PayOS VietQR payload from backend when authenticated (non-demo)
-  const { data: qrInfo } = useQuery({
+  // Fetch dynamic PayOS VietQR payload from backend
+  const {
+    data: qrInfo,
+    isLoading: loadingQr,
+    error: qrError,
+  } = useQuery({
     queryKey: ['deposit-qr', code],
     queryFn: () => fetchDepositQrApi(code),
-    enabled: Boolean(match && match.status === 'MATCHED' && user && !isDemoMode),
+    enabled: Boolean(match?.status === MatchStatus.MATCHED && user),
     retry: false,
   });
 
   // Realtime SSE stream for instant opponent deposit / match confirmation updates
   useEffect(() => {
-    if (!code || isDemoMode) return;
-    const token = localStorage.getItem('accessToken');
-    if (!token || token.startsWith('demo-')) return;
+    if (!code || !user) return;
+    const token = getAccessToken();
+    if (!token) return;
 
-    const es = new EventSource(`/api/v1/matches/${encodeURIComponent(code)}/stream?token=${encodeURIComponent(token)}`);
+    const es = new EventSource(
+      `${API_BASE_URL}/matches/${encodeURIComponent(code)}/stream?token=${encodeURIComponent(token)}`,
+    );
     const refresh = () => {
       queryClient.invalidateQueries({ queryKey: ['match', code] });
       queryClient.invalidateQueries({ queryKey: ['wallet'] });
@@ -123,28 +85,45 @@ export default function DepositPage() {
       showToast('Kèo đã hết hạn 15 phút. Tiền cọc (nếu có) đã tự động hoàn về ví.', 'warning');
     });
     return () => es.close();
-  }, [code, isDemoMode, queryClient, showToast]);
+  }, [code, user, queryClient, showToast]);
 
   const { data: wallet } = useQuery({
     queryKey: ['wallet'],
     queryFn: fetchWalletApi,
+    enabled: Boolean(user),
   });
 
-  const payMutation = useMutation({
-    mutationFn: (method: 'WALLET' | 'QR') => payDepositApi(code, method, user?.id),
+  const payWalletMutation = useMutation({
+    mutationFn: () => payDepositWithWalletApi(code),
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['match', code] });
       queryClient.invalidateQueries({ queryKey: ['wallet'] });
       queryClient.invalidateQueries({ queryKey: ['my-matches'] });
-      if (updated.status === 'CONFIRMED') {
+      if (updated.status === MatchStatus.CONFIRMED) {
         showToast('Cả hai đội đã cọc đủ! Kèo đã được chốt thành công.');
         navigate(`/keo/${updated.code}`);
       } else {
         showToast('Đã ghi nhận tiền cọc của đội bạn! Đang chờ đối thủ hoàn tất.');
       }
     },
-    onError: (err: Error) => showToast(err.message || 'Thanh toán cọc thất bại.', 'error'),
+    onError: (err: unknown) =>
+      showToast(extractApiErrorMessage(err, 'Thanh toán cọc bằng ví thất bại.'), 'error'),
   });
+
+  if (!user) {
+    return (
+      <div className="max-w-md mx-auto bg-white rounded-xl border border-slate-200 p-8 text-center space-y-3">
+        <p className="font-bold text-slate-900">Vui lòng đăng nhập để thanh toán cọc</p>
+        <p className="text-sm text-slate-600">Chỉ thành viên tham gia kèo mới có thể xem mã VietQR đặt cọc.</p>
+        <Link
+          to="/dang-nhap"
+          className="inline-flex px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+        >
+          Đi tới Đăng nhập
+        </Link>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return <div className="max-w-md mx-auto h-96 rounded-xl bg-white border border-slate-200 animate-pulse" />;
@@ -161,18 +140,48 @@ export default function DepositPage() {
     );
   }
 
-  const isTeamA = !user || match.teamA?.ownerUserId === user.id;
+  const isTeamA = match.teamA?.ownerUserId === user.id;
   const myDeposit = isTeamA ? match.depositA : match.depositB;
   const opponentDeposit = isTeamA ? match.depositB : match.depositA;
   const opponentName = isTeamA ? match.teamB?.name ?? 'Đối thủ' : match.teamA?.name ?? 'Đối thủ';
 
-  const myPaid = myDeposit?.status === 'PAID' || match.status === 'CONFIRMED';
-  const opponentPaid = opponentDeposit?.status === 'PAID' || match.status === 'CONFIRMED';
+  const myPaid = myDeposit?.status === DepositStatus.PAID || match.status === MatchStatus.CONFIRMED;
+  const opponentPaid = opponentDeposit?.status === DepositStatus.PAID || match.status === MatchStatus.CONFIRMED;
   const transferNote = qrInfo?.transferNote ?? myDeposit?.transferNote ?? `KEO ${match.code} ${isTeamA ? 'A' : 'B'}`;
 
   const walletBalance = wallet?.balance ?? 0;
   // Business rule Section 7: Hide "Trả bằng ví" button when walletBalance < depositAmount
-  const showWalletPayButton = !myPaid && canPayWithWallet(walletBalance, match.depositEach);
+  const showWalletPayButton =
+    !myPaid && match.status === MatchStatus.MATCHED && canPayWithWallet(walletBalance, match.depositEach);
+
+  let walletActionContent;
+  if (showWalletPayButton) {
+    walletActionContent = (
+      <button
+        type="button"
+        disabled={payWalletMutation.isPending}
+        onClick={() => payWalletMutation.mutate()}
+        className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-2.5 text-sm font-bold transition-colors"
+      >
+        {payWalletMutation.isPending
+          ? 'Đang trừ ví...'
+          : `Trả ${formatVnd(match.depositEach)} bằng ví`}
+      </button>
+    );
+  } else if (myPaid) {
+    walletActionContent = (
+      <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg p-2.5">
+        <ShieldCheck className="w-4 h-4 shrink-0" />
+        <span>Đội của bạn đã hoàn tất tiền cọc cho trận đấu này.</span>
+      </div>
+    );
+  } else {
+    walletActionContent = (
+      <p className="text-xs text-slate-500">
+        Số dư ví hiện tại ({formatVnd(walletBalance)}) nhỏ hơn số tiền cọc ({formatVnd(match.depositEach)}). Vui lòng quét mã VietQR ở trên.
+      </p>
+    );
+  }
 
   async function handleCopyNote() {
     try {
@@ -182,6 +191,8 @@ export default function DepositPage() {
       showToast('Không thể tự động sao chép, vui lòng bôi đen và copy thủ công.', 'warning');
     }
   }
+
+  const qrPayload = loadingQr ? null : qrInfo?.qrPayload;
 
   return (
     <div className="max-w-md mx-auto space-y-4">
@@ -208,17 +219,17 @@ export default function DepositPage() {
       </header>
 
       {/* Top 15-Minute Countdown Warning Banner (Amber) */}
-      {match.status === 'MATCHED' && match.payDeadlineAt && (
+      {match.status === MatchStatus.MATCHED && match.payDeadlineAt && (
         <section className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start gap-3">
           <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <CountdownTimer
                 targetAt={match.payDeadlineAt}
-                serverTime={match.serverTime}
+                serverTime={qrInfo?.serverTime ?? match.serverTime}
                 prefix="Còn lại"
                 suffix="để hoàn tất cọc"
-                variant="warning"
+                variant={CountdownVariant.WARNING}
                 showIcon={false}
                 className="!bg-transparent !border-0 !p-0 !text-base !text-amber-900"
               />
@@ -230,7 +241,7 @@ export default function DepositPage() {
         </section>
       )}
 
-      {match.status === 'CONFIRMED' && (
+      {match.status === MatchStatus.CONFIRMED && (
         <section className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-blue-900">
             <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0" />
@@ -289,11 +300,36 @@ export default function DepositPage() {
           </p>
         </div>
 
-        {/* VietQR Code */}
-        <div className="flex flex-col items-center gap-2 py-1">
-          <VietQrGraphic code={match.code} />
-          <p className="text-xs text-slate-500">Mở ứng dụng ngân hàng bất kỳ để quét mã VietQR</p>
-        </div>
+        {/* Real Dynamic PayOS VietQR Code */}
+        {!myPaid && match.status === MatchStatus.MATCHED && (
+          <div className="flex flex-col items-center gap-2.5 py-1">
+            {qrError ? (
+              <div className="w-full rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{extractApiErrorMessage(qrError, 'Không tạo được mã VietQR từ cổng thanh toán.')}</span>
+              </div>
+            ) : (
+              <>
+                <VietQrCode
+                  payload={qrPayload}
+                  codeLabel={qrInfo?.gatewayOrderCode ?? match.code}
+                />
+                <p className="text-xs text-slate-500">Mở ứng dụng ngân hàng bất kỳ để quét mã VietQR</p>
+                {qrInfo?.checkoutUrl?.startsWith('https://') && (
+                  <a
+                    href={qrInfo.checkoutUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:underline"
+                  >
+                    <span>Mở cổng thanh toán PayOS</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         {/* Exact Amount Row */}
         <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-3 flex items-center justify-between gap-2">
@@ -325,17 +361,6 @@ export default function DepositPage() {
             </button>
           </div>
         </div>
-
-        {!myPaid && isDemoMode && (
-          <button
-            type="button"
-            disabled={payMutation.isPending}
-            onClick={() => payMutation.mutate('QR')}
-            className="w-full rounded-lg border border-dashed border-emerald-400 bg-emerald-50/70 hover:bg-emerald-50 text-emerald-800 py-2 text-xs font-bold transition-colors"
-          >
-            {payMutation.isPending ? 'Đang xác nhận...' : '⚡ Mô phỏng đã chuyển VietQR thành công (Demo)'}
-          </button>
-        )}
       </section>
 
       {/* Secondary Wallet Payment Card */}
@@ -352,32 +377,12 @@ export default function DepositPage() {
           <span className="font-bold text-slate-900 tabular-nums">{formatVnd(walletBalance)}</span>
         </div>
 
-        {showWalletPayButton ? (
-          <button
-            type="button"
-            disabled={payMutation.isPending}
-            onClick={() => payMutation.mutate('WALLET')}
-            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-2.5 text-sm font-bold transition-colors"
-          >
-            {payMutation.isPending
-              ? 'Đang trừ ví...'
-              : `Trả ${formatVnd(match.depositEach)} bằng ví`}
-          </button>
-        ) : myPaid ? (
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 bg-emerald-50 rounded-lg p-2.5">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>Đội của bạn đã hoàn tất tiền cọc cho trận đấu này.</span>
-          </div>
-        ) : (
-          <p className="text-xs text-slate-500">
-            Số dư ví hiện tại ({formatVnd(walletBalance)}) nhỏ hơn số tiền cọc ({formatVnd(match.depositEach)}). Vui lòng quét mã VietQR ở trên.
-          </p>
-        )}
+        {walletActionContent}
       </section>
 
       {/* Footer Hint */}
       <p className="text-center text-xs text-slate-500 px-3 pb-2 leading-relaxed">
-        Đã chuyển khoản? Hệ thống tự xác nhận trong tối đa 60 giây, vui lòng không chuyển lại.
+        Đã chuyển khoản? Hệ thống tự xác nhận qua PayOS webhook trong tối đa 60 giây, vui lòng không chuyển lại.
       </p>
     </div>
   );

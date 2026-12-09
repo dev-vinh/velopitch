@@ -1,10 +1,24 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock, Unlock } from 'lucide-react';
 import { fetchAdminUsersApi, toggleAdminUserLockApi } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
+import { formatUserRole } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { Modal } from '../../components/common/Modal';
-import type { UserRole, UserStatus, UserSummary } from '../../types/domain';
+import { UserRole, UserStatus, type UserSummary } from '../../types/domain';
+
+const USER_STATUS_META: Record<UserStatus, { label: string; className: string }> = {
+  [UserStatus.ACTIVE]: { label: 'Hoạt động', className: 'bg-emerald-100 text-emerald-800' },
+  [UserStatus.PENDING]: { label: 'Chờ duyệt', className: 'bg-amber-100 text-amber-800' },
+  [UserStatus.LOCKED]: { label: 'Bị khóa', className: 'bg-red-100 text-red-800' },
+};
+
+function getCancelCountClass(count: number): string {
+  if (count >= 3) return 'text-red-600';
+  if (count === 2) return 'text-amber-600';
+  return 'text-slate-700';
+}
 
 export default function AdminUsersPage() {
   const queryClient = useQueryClient();
@@ -37,7 +51,90 @@ export default function AdminUsersPage() {
         vars.lock ? 'warning' : 'success',
       );
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể cập nhật trạng thái tài khoản.'), 'error'),
   });
+
+  let usersContent: ReactNode;
+  if (isLoading) {
+    usersContent = <div className="h-48 animate-pulse bg-slate-50" />;
+  } else if (users.length === 0) {
+    usersContent = (
+      <div className="p-10 text-center text-sm text-slate-500">Không có người dùng nào phù hợp bộ lọc.</div>
+    );
+  } else {
+    usersContent = (
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
+              <th className="px-4 py-3.5 font-semibold">Người dùng</th>
+              <th className="px-4 py-3.5 font-semibold">Vai trò</th>
+              <th className="px-4 py-3.5 font-semibold">Hủy liên tiếp</th>
+              <th className="px-4 py-3.5 font-semibold">Trạng thái</th>
+              <th className="px-4 py-3.5 font-semibold text-right">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {users.map((u) => {
+              const statusMeta = USER_STATUS_META[u.status];
+              return (
+                <tr key={u.id} className="hover:bg-slate-50/70">
+                  <td className="px-4 py-3.5">
+                    <p className="font-bold text-slate-900">{u.fullName}</p>
+                    <p className="text-xs text-slate-500">
+                      {u.email} {u.phone ? `· ${u.phone}` : ''}
+                    </p>
+                    {u.lockedReason && (
+                      <p className="text-xs text-red-600 mt-0.5">Lý do khóa: {u.lockedReason}</p>
+                    )}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-semibold">
+                      {formatUserRole(u.role)}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3.5 tabular-nums">
+                    <span className={`font-bold ${getCancelCountClass(u.consecutiveCancels)}`}>
+                      {u.consecutiveCancels} / 3
+                    </span>
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${statusMeta.className}`}>
+                      {statusMeta.label}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                    {u.role !== UserRole.ADMIN &&
+                      (u.status === UserStatus.LOCKED ? (
+                        <button
+                          type="button"
+                          disabled={toggleLockMutation.isPending}
+                          onClick={() => toggleLockMutation.mutate({ userId: u.id, lock: false })}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold"
+                        >
+                          <Unlock className="w-3.5 h-3.5" /> Mở khóa
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLockTarget(u);
+                            setLockReason('');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 text-xs font-bold"
+                        >
+                          <Lock className="w-3.5 h-3.5" /> Khóa tài khoản
+                        </button>
+                      ))}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -55,9 +152,9 @@ export default function AdminUsersPage() {
           className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold"
         >
           <option value="">Tất cả vai trò</option>
-          <option value="PLAYER">Người chơi</option>
-          <option value="OWNER">Chủ sân</option>
-          <option value="ADMIN">Admin</option>
+          <option value={UserRole.PLAYER}>Người chơi</option>
+          <option value={UserRole.OWNER}>Chủ sân</option>
+          <option value={UserRole.ADMIN}>Admin</option>
         </select>
 
         <select
@@ -66,105 +163,14 @@ export default function AdminUsersPage() {
           className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold"
         >
           <option value="">Tất cả trạng thái</option>
-          <option value="ACTIVE">Đang hoạt động</option>
-          <option value="PENDING">Chờ duyệt</option>
-          <option value="LOCKED">Đã khóa</option>
+          <option value={UserStatus.ACTIVE}>Đang hoạt động</option>
+          <option value={UserStatus.PENDING}>Chờ duyệt</option>
+          <option value={UserStatus.LOCKED}>Đã khóa</option>
         </select>
       </section>
 
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {isLoading ? (
-          <div className="h-48 animate-pulse bg-slate-50" />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
-                  <th className="px-4 py-3.5 font-semibold">Người dùng</th>
-                  <th className="px-4 py-3.5 font-semibold">Vai trò</th>
-                  <th className="px-4 py-3.5 font-semibold">Hủy liên tiếp</th>
-                  <th className="px-4 py-3.5 font-semibold">Trạng thái</th>
-                  <th className="px-4 py-3.5 font-semibold text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3.5">
-                      <p className="font-bold text-slate-900">{u.fullName}</p>
-                      <p className="text-xs text-slate-500">
-                        {u.email} {u.phone ? `· ${u.phone}` : ''}
-                      </p>
-                      {u.lockedReason && (
-                        <p className="text-xs text-red-600 mt-0.5">Lý do khóa: {u.lockedReason}</p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-semibold">
-                        {u.role === 'PLAYER' ? 'Người chơi' : u.role === 'OWNER' ? 'Chủ sân' : 'Admin'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 tabular-nums">
-                      <span
-                        className={`font-bold ${
-                          u.consecutiveCancels >= 3
-                            ? 'text-red-600'
-                            : u.consecutiveCancels === 2
-                              ? 'text-amber-600'
-                              : 'text-slate-700'
-                        }`}
-                      >
-                        {u.consecutiveCancels} / 3
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                          u.status === 'ACTIVE'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : u.status === 'PENDING'
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-red-100 text-red-800'
-                        }`}
-                      >
-                        {u.status === 'ACTIVE'
-                          ? 'Hoạt động'
-                          : u.status === 'PENDING'
-                            ? 'Chờ duyệt'
-                            : 'Bị khóa'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      {u.role !== 'ADMIN' && (
-                        u.status === 'LOCKED' ? (
-                          <button
-                            type="button"
-                            disabled={toggleLockMutation.isPending}
-                            onClick={() => toggleLockMutation.mutate({ userId: u.id, lock: false })}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold"
-                          >
-                            <Unlock className="w-3.5 h-3.5" /> Mở khóa
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLockTarget(u);
-                              setLockReason('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 text-xs font-bold"
-                          >
-                            <Lock className="w-3.5 h-3.5" /> Khóa tài khoản
-                          </button>
-                        )
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {usersContent}
       </section>
 
       <Modal

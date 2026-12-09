@@ -1,4 +1,4 @@
-import type {
+import {
   ApprovalStatus,
   BlogStatus,
   MatchStatus,
@@ -10,16 +10,16 @@ import type {
 import { formatPitchType } from '../../lib/format';
 
 const MATCH_STATUS_META: Record<MatchStatus, { label: string; className: string }> = {
-  OPEN: { label: 'Đang tìm đối', className: 'bg-emerald-100 text-emerald-800' },
-  MATCHED: { label: 'Chờ cọc', className: 'bg-amber-100 text-amber-800' },
-  CONFIRMED: { label: 'Đã chốt kèo', className: 'bg-blue-100 text-blue-800' },
-  COMPLETED: { label: 'Đã đá xong', className: 'bg-slate-200 text-slate-700' },
-  NO_SHOW: { label: 'Có đội vắng mặt', className: 'bg-red-100 text-red-800' },
-  CANCELLED: { label: 'Đã hủy', className: 'bg-slate-300 text-slate-800' },
-  EXPIRED: { label: 'Hết hạn', className: 'bg-slate-100 text-slate-500' },
+  [MatchStatus.OPEN]: { label: 'Đang tìm đối', className: 'bg-emerald-100 text-emerald-800' },
+  [MatchStatus.MATCHED]: { label: 'Chờ cọc', className: 'bg-amber-100 text-amber-800' },
+  [MatchStatus.CONFIRMED]: { label: 'Đã chốt kèo', className: 'bg-blue-100 text-blue-800' },
+  [MatchStatus.COMPLETED]: { label: 'Đã đá xong', className: 'bg-slate-200 text-slate-700' },
+  [MatchStatus.NO_SHOW]: { label: 'Có đội vắng mặt', className: 'bg-red-100 text-red-800' },
+  [MatchStatus.CANCELLED]: { label: 'Đã hủy', className: 'bg-slate-300 text-slate-800' },
+  [MatchStatus.EXPIRED]: { label: 'Hết hạn', className: 'bg-slate-100 text-slate-500' },
 };
 
-export function MatchStatusBadge({ status }: { status: MatchStatus }) {
+export function MatchStatusBadge({ status }: Readonly<{ status: MatchStatus }>) {
   const meta = MATCH_STATUS_META[status];
   return (
     <span
@@ -38,7 +38,7 @@ export function OwnerPostedBadge() {
   );
 }
 
-export function PitchTypeBadge({ type }: { type: PitchType }) {
+export function PitchTypeBadge({ type }: Readonly<{ type: PitchType }>) {
   return (
     <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800 border border-slate-200 whitespace-nowrap">
       {formatPitchType(type)}
@@ -47,13 +47,13 @@ export function PitchTypeBadge({ type }: { type: PitchType }) {
 }
 
 const SLOT_STATUS_META: Record<SlotStatus, { label: string; className: string }> = {
-  OPEN: { label: 'Trống', className: 'bg-emerald-100 text-emerald-800' },
-  HELD: { label: 'Giữ chỗ', className: 'bg-amber-100 text-amber-800' },
-  CONFIRMED: { label: 'Đã xác nhận', className: 'bg-blue-100 text-blue-800' },
-  CLOSED: { label: 'Đóng', className: 'bg-slate-200 text-slate-600' },
+  [SlotStatus.OPEN]: { label: 'Trống', className: 'bg-emerald-100 text-emerald-800' },
+  [SlotStatus.HELD]: { label: 'Giữ chỗ', className: 'bg-amber-100 text-amber-800' },
+  [SlotStatus.CONFIRMED]: { label: 'Đã xác nhận', className: 'bg-blue-100 text-blue-800' },
+  [SlotStatus.CLOSED]: { label: 'Đóng', className: 'bg-slate-200 text-slate-600' },
 };
 
-export function SlotStatusBadge({ status }: { status: SlotStatus }) {
+export function SlotStatusBadge({ status }: Readonly<{ status: SlotStatus }>) {
   const meta = SLOT_STATUS_META[status];
   return (
     <span
@@ -64,55 +64,63 @@ export function SlotStatusBadge({ status }: { status: SlotStatus }) {
   );
 }
 
-export function ApprovalStatusBadge({ status }: { status: ApprovalStatus }) {
-  const map: Record<ApprovalStatus, { label: string; className: string }> = {
-    PENDING: { label: 'Chờ duyệt', className: 'bg-amber-100 text-amber-800' },
-    APPROVED: { label: 'Đã duyệt', className: 'bg-emerald-100 text-emerald-800' },
-    REJECTED: { label: 'Từ chối', className: 'bg-red-100 text-red-800' },
-  };
+const APPROVAL_STATUS_META: Record<ApprovalStatus, { label: string; className: string }> = {
+  [ApprovalStatus.PENDING]: { label: 'Chờ duyệt', className: 'bg-amber-100 text-amber-800' },
+  [ApprovalStatus.APPROVED]: { label: 'Đã duyệt', className: 'bg-emerald-100 text-emerald-800' },
+  [ApprovalStatus.REJECTED]: { label: 'Từ chối', className: 'bg-red-100 text-red-800' },
+};
+
+export function ApprovalStatusBadge({ status }: Readonly<{ status: ApprovalStatus }>) {
+  const meta = APPROVAL_STATUS_META[status];
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${map[status].className}`}>
-      {map[status].label}
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${meta.className}`}>
+      {meta.label}
     </span>
   );
 }
 
-export function WithdrawalStatusBadge({ status }: { status: WithdrawalStatus }) {
-  const map: Record<WithdrawalStatus, { label: string; className: string }> = {
-    REQUESTED: { label: 'Chờ chuyển', className: 'bg-amber-100 text-amber-800' },
-    PAID: { label: 'Đã chuyển', className: 'bg-emerald-100 text-emerald-800' },
-    REJECTED: { label: 'Từ chối', className: 'bg-red-100 text-red-800' },
-  };
+const WITHDRAWAL_STATUS_META: Record<WithdrawalStatus, { label: string; className: string }> = {
+  [WithdrawalStatus.REQUESTED]: { label: 'Chờ chuyển', className: 'bg-amber-100 text-amber-800' },
+  [WithdrawalStatus.PAID]: { label: 'Đã chuyển', className: 'bg-emerald-100 text-emerald-800' },
+  [WithdrawalStatus.REJECTED]: { label: 'Từ chối', className: 'bg-red-100 text-red-800' },
+};
+
+export function WithdrawalStatusBadge({ status }: Readonly<{ status: WithdrawalStatus }>) {
+  const meta = WITHDRAWAL_STATUS_META[status];
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${map[status].className}`}>
-      {map[status].label}
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${meta.className}`}>
+      {meta.label}
     </span>
   );
 }
 
-export function PaymentStatusBadge({ status }: { status: PaymentRequestStatus }) {
-  const map: Record<PaymentRequestStatus, { label: string; className: string }> = {
-    PENDING: { label: 'Đang chờ', className: 'bg-amber-100 text-amber-800' },
-    PAID: { label: 'Đã đối soát', className: 'bg-emerald-100 text-emerald-800' },
-    EXPIRED: { label: 'Hết hạn', className: 'bg-slate-100 text-slate-600' },
-    FAILED: { label: 'Từ chối / Lỗi', className: 'bg-slate-200 text-slate-700' },
-    SUSPICIOUS: { label: 'Nghi vấn', className: 'bg-red-100 text-red-800' },
-  };
+const PAYMENT_STATUS_META: Record<PaymentRequestStatus, { label: string; className: string }> = {
+  [PaymentRequestStatus.PENDING]: { label: 'Đang chờ', className: 'bg-amber-100 text-amber-800' },
+  [PaymentRequestStatus.PAID]: { label: 'Đã đối soát', className: 'bg-emerald-100 text-emerald-800' },
+  [PaymentRequestStatus.EXPIRED]: { label: 'Hết hạn', className: 'bg-slate-100 text-slate-600' },
+  [PaymentRequestStatus.FAILED]: { label: 'Từ chối / Lỗi', className: 'bg-slate-200 text-slate-700' },
+  [PaymentRequestStatus.SUSPICIOUS]: { label: 'Nghi vấn', className: 'bg-red-100 text-red-800' },
+};
+
+export function PaymentStatusBadge({ status }: Readonly<{ status: PaymentRequestStatus }>) {
+  const meta = PAYMENT_STATUS_META[status];
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${map[status].className}`}>
-      {map[status].label}
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${meta.className}`}>
+      {meta.label}
     </span>
   );
 }
 
-export function BlogStatusBadge({ status }: { status: BlogStatus }) {
-  return status === 'PUBLISHED' ? (
-    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-      Đang hiển thị
-    </span>
-  ) : (
-    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-600">
-      Đã gỡ
+const BLOG_STATUS_META: Record<BlogStatus, { label: string; className: string }> = {
+  [BlogStatus.PUBLISHED]: { label: 'Đang hiển thị', className: 'bg-emerald-100 text-emerald-800' },
+  [BlogStatus.UNPUBLISHED]: { label: 'Đã gỡ', className: 'bg-slate-200 text-slate-600' },
+};
+
+export function BlogStatusBadge({ status }: Readonly<{ status: BlogStatus }>) {
+  const meta = BLOG_STATUS_META[status];
+  return (
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${meta.className}`}>
+      {meta.label}
     </span>
   );
 }

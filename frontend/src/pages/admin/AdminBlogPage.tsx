@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, type ReactNode, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Search } from 'lucide-react';
 import {
@@ -6,23 +6,24 @@ import {
   fetchBlogPostsApi,
   toggleBlogStatusApi,
 } from '../../lib/services';
-import { formatDateVn } from '../../lib/format';
+import { extractApiErrorMessage } from '../../lib/api';
+import { formatBlogKind, formatDateVn } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
 import { BlogStatusBadge } from '../../components/common/StatusBadge';
 import { Modal } from '../../components/common/Modal';
-import type { BlogKind, BlogStatus } from '../../types/domain';
+import { BlogKind, BlogStatus, FilterAll } from '../../types/domain';
 
 export default function AdminBlogPage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
-  const [statusFilter, setStatusFilter] = useState<'ALL' | BlogStatus>('ALL');
+  const [statusFilter, setStatusFilter] = useState<FilterAll | BlogStatus>(FilterAll.ALL);
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
 
   const [title, setTitle] = useState('');
   const [slug, setSlug] = useState('');
-  const [kind, setKind] = useState<BlogKind>('FIELD');
+  const [kind, setKind] = useState<BlogKind>(BlogKind.FIELD);
   const [excerpt, setExcerpt] = useState('');
   const [body, setBody] = useState('');
 
@@ -37,8 +38,13 @@ export default function AdminBlogPage() {
     onSuccess: (_, vars) => {
       queryClient.invalidateQueries({ queryKey: ['admin-blog'] });
       queryClient.invalidateQueries({ queryKey: ['blog-posts'] });
-      showToast(vars.status === 'PUBLISHED' ? 'Đã đăng lại bài viết!' : 'Đã gỡ bài viết khỏi trang công khai.');
+      showToast(
+        vars.status === BlogStatus.PUBLISHED
+          ? 'Đã đăng lại bài viết!'
+          : 'Đã gỡ bài viết khỏi trang công khai.',
+      );
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể cập nhật trạng thái bài viết.'), 'error'),
   });
 
   const createMutation = useMutation({
@@ -53,13 +59,14 @@ export default function AdminBlogPage() {
       setBody('');
       showToast('Đã xuất bản bài viết mới!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể tạo bài viết mới.'), 'error'),
   });
 
-  const publishedCount = posts.filter((p) => p.status === 'PUBLISHED').length;
-  const unpublishedCount = posts.filter((p) => p.status === 'UNPUBLISHED').length;
+  const publishedCount = posts.filter((p) => p.status === BlogStatus.PUBLISHED).length;
+  const unpublishedCount = posts.filter((p) => p.status === BlogStatus.UNPUBLISHED).length;
 
   const filtered = posts.filter((p) => {
-    if (statusFilter !== 'ALL' && p.status !== statusFilter) return false;
+    if (statusFilter !== FilterAll.ALL && p.status !== statusFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
       if (!p.title.toLowerCase().includes(q) && !p.slug.toLowerCase().includes(q)) return false;
@@ -71,6 +78,77 @@ export default function AdminBlogPage() {
     e.preventDefault();
     if (!title.trim() || !slug.trim()) return;
     createMutation.mutate();
+  }
+
+  let blogContent: ReactNode;
+  if (isLoading) {
+    blogContent = <div className="h-48 animate-pulse bg-slate-50" />;
+  } else if (filtered.length === 0) {
+    blogContent = <div className="p-10 text-center text-sm text-slate-500">Chưa có bài viết nào.</div>;
+  } else {
+    blogContent = (
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
+              <th className="px-4 py-3.5 font-semibold">Tiêu đề bài viết</th>
+              <th className="px-4 py-3.5 font-semibold">Chuyên mục</th>
+              <th className="px-4 py-3.5 font-semibold">Lượt xem</th>
+              <th className="px-4 py-3.5 font-semibold">Ngày đăng</th>
+              <th className="px-4 py-3.5 font-semibold">Trạng thái</th>
+              <th className="px-4 py-3.5 font-semibold text-right">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filtered.map((post) => (
+              <tr key={post.id} className="hover:bg-slate-50/70">
+                <td className="px-4 py-3.5">
+                  <p className="font-bold text-slate-900">{post.title}</p>
+                  <p className="font-mono text-xs text-slate-500 mt-0.5">/blog/{post.slug}</p>
+                </td>
+                <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
+                  {formatBlogKind(post.kind)}
+                </td>
+                <td className="px-4 py-3.5 font-bold text-slate-900 tabular-nums">
+                  {post.views.toLocaleString('vi-VN')}
+                </td>
+                <td className="px-4 py-3.5 text-slate-500 tabular-nums whitespace-nowrap">
+                  {formatDateVn(post.publishedAt)}
+                </td>
+                <td className="px-4 py-3.5">
+                  <BlogStatusBadge status={post.status} />
+                </td>
+                <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                  {post.status === BlogStatus.PUBLISHED ? (
+                    <button
+                      type="button"
+                      disabled={toggleMutation.isPending}
+                      onClick={() =>
+                        toggleMutation.mutate({ id: post.id, status: BlogStatus.UNPUBLISHED })
+                      }
+                      className="rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 px-3 py-1.5 text-xs font-bold"
+                    >
+                      Gỡ bài
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={toggleMutation.isPending}
+                      onClick={() =>
+                        toggleMutation.mutate({ id: post.id, status: BlogStatus.PUBLISHED })
+                      }
+                      className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold"
+                    >
+                      Đăng lại
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
   }
 
   return (
@@ -98,9 +176,9 @@ export default function AdminBlogPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setStatusFilter('ALL')}
+            onClick={() => setStatusFilter(FilterAll.ALL)}
             className={`px-3.5 py-1.5 rounded-full text-xs font-bold border ${
-              statusFilter === 'ALL'
+              statusFilter === FilterAll.ALL
                 ? 'bg-emerald-600 text-white border-emerald-600'
                 : 'bg-slate-50 text-slate-700 border-slate-200'
             }`}
@@ -109,9 +187,9 @@ export default function AdminBlogPage() {
           </button>
           <button
             type="button"
-            onClick={() => setStatusFilter('PUBLISHED')}
+            onClick={() => setStatusFilter(BlogStatus.PUBLISHED)}
             className={`px-3.5 py-1.5 rounded-full text-xs font-bold border ${
-              statusFilter === 'PUBLISHED'
+              statusFilter === BlogStatus.PUBLISHED
                 ? 'bg-emerald-600 text-white border-emerald-600'
                 : 'bg-slate-50 text-slate-700 border-slate-200'
             }`}
@@ -120,9 +198,9 @@ export default function AdminBlogPage() {
           </button>
           <button
             type="button"
-            onClick={() => setStatusFilter('UNPUBLISHED')}
+            onClick={() => setStatusFilter(BlogStatus.UNPUBLISHED)}
             className={`px-3.5 py-1.5 rounded-full text-xs font-bold border ${
-              statusFilter === 'UNPUBLISHED'
+              statusFilter === BlogStatus.UNPUBLISHED
                 ? 'bg-emerald-600 text-white border-emerald-600'
                 : 'bg-slate-50 text-slate-700 border-slate-200'
             }`}
@@ -145,71 +223,7 @@ export default function AdminBlogPage() {
 
       {/* Blog Data Table */}
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {isLoading ? (
-          <div className="h-48 animate-pulse bg-slate-50" />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
-                  <th className="px-4 py-3.5 font-semibold">Tiêu đề bài viết</th>
-                  <th className="px-4 py-3.5 font-semibold">Chuyên mục</th>
-                  <th className="px-4 py-3.5 font-semibold">Lượt xem</th>
-                  <th className="px-4 py-3.5 font-semibold">Ngày đăng</th>
-                  <th className="px-4 py-3.5 font-semibold">Trạng thái</th>
-                  <th className="px-4 py-3.5 font-semibold text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtered.map((post) => (
-                  <tr key={post.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3.5">
-                      <p className="font-bold text-slate-900">{post.title}</p>
-                      <p className="font-mono text-xs text-slate-500 mt-0.5">/blog/{post.slug}</p>
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
-                      {post.kind === 'FIELD'
-                        ? 'Giới thiệu sân'
-                        : post.kind === 'HOT_MATCHES'
-                          ? 'Kèo hot cuối tuần'
-                          : 'Kinh nghiệm / Sự kiện'}
-                    </td>
-                    <td className="px-4 py-3.5 font-bold text-slate-900 tabular-nums">
-                      {post.views.toLocaleString('vi-VN')}
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-500 tabular-nums whitespace-nowrap">
-                      {formatDateVn(post.publishedAt)}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <BlogStatusBadge status={post.status} />
-                    </td>
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      {post.status === 'PUBLISHED' ? (
-                        <button
-                          type="button"
-                          disabled={toggleMutation.isPending}
-                          onClick={() => toggleMutation.mutate({ id: post.id, status: 'UNPUBLISHED' })}
-                          className="rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 px-3 py-1.5 text-xs font-bold"
-                        >
-                          Gỡ bài
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={toggleMutation.isPending}
-                          onClick={() => toggleMutation.mutate({ id: post.id, status: 'PUBLISHED' })}
-                          className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold"
-                        >
-                          Đăng lại
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {blogContent}
       </section>
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Viết bài Blog mới">
@@ -244,9 +258,9 @@ export default function AdminBlogPage() {
                 onChange={(e) => setKind(e.target.value as BlogKind)}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
               >
-                <option value="FIELD">Giới thiệu sân</option>
-                <option value="HOT_MATCHES">Kèo hot cuối tuần</option>
-                <option value="PLATFORM">Kinh nghiệm</option>
+                <option value={BlogKind.FIELD}>Giới thiệu sân</option>
+                <option value={BlogKind.HOT_MATCHES}>Kèo hot cuối tuần</option>
+                <option value={BlogKind.PLATFORM}>Kinh nghiệm</option>
               </select>
             </div>
           </div>

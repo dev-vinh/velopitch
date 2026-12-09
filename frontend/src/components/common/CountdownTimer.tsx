@@ -2,17 +2,29 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Clock } from 'lucide-react';
 import { formatCountdown } from '../../lib/format';
 
+export enum CountdownVariant {
+  WARNING = 'warning',
+  DANGER = 'danger',
+  SUBTLE = 'subtle',
+}
+
 interface CountdownTimerProps {
   targetAt: string;
   serverTime?: string;
   prefix?: string;
   suffix?: string;
   expiredLabel?: string;
-  variant?: 'warning' | 'danger' | 'subtle';
+  variant?: CountdownVariant;
   showIcon?: boolean;
   className?: string;
   onExpire?: () => void;
 }
+
+const VARIANT_CLASSES: Record<CountdownVariant, string> = {
+  [CountdownVariant.WARNING]: 'bg-amber-50 text-amber-800 border-amber-200',
+  [CountdownVariant.DANGER]: 'bg-red-50 text-red-700 border-red-200',
+  [CountdownVariant.SUBTLE]: 'bg-slate-100 text-slate-700 border-slate-200',
+};
 
 export function CountdownTimer({
   targetAt,
@@ -20,11 +32,11 @@ export function CountdownTimer({
   prefix,
   suffix,
   expiredLabel = 'Đã hết thời gian',
-  variant = 'warning',
+  variant = CountdownVariant.WARNING,
   showIcon = true,
   className = '',
   onExpire,
-}: CountdownTimerProps) {
+}: Readonly<CountdownTimerProps>) {
   const offsetMs = useMemo(() => {
     if (!serverTime) return 0;
     return new Date(serverTime).getTime() - Date.now();
@@ -54,25 +66,21 @@ export function CountdownTimer({
   }, [targetAt, offsetMs]);
 
   const isExpired = remainingMs <= 0;
-
-  const variantClasses: Record<typeof variant, string> = {
-    warning: 'bg-amber-50 text-amber-800 border-amber-200',
-    danger: 'bg-red-50 text-red-700 border-red-200',
-    subtle: 'bg-slate-100 text-slate-700 border-slate-200',
-  };
+  const prefixText = prefix ? `${prefix} ` : '';
+  const suffixText = suffix ? ` ${suffix}` : '';
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold tabular-nums ${variantClasses[variant]} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold tabular-nums ${VARIANT_CLASSES[variant]} ${className}`}
     >
       {showIcon && <Clock className="w-3.5 h-3.5 shrink-0" />}
       {isExpired ? (
         <span>{expiredLabel}</span>
       ) : (
         <span>
-          {prefix ? `${prefix} ` : ''}
+          {prefixText}
           <strong className="font-bold">{formatCountdown(remainingMs)}</strong>
-          {suffix ? ` ${suffix}` : ''}
+          {suffixText}
         </span>
       )}
     </span>

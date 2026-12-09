@@ -61,7 +61,7 @@ jobs:
           script: |
             cd /opt/velopitch
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-            sed -i "s/^TAG=.*/TAG=${{ steps.meta.outputs.tag }}/" .env || echo "TAG=${{ steps.meta.outputs.tag }}" >> .env
+            if grep -q "^TAG=" .env; then sed -i "s/^TAG=.*/TAG=${{ steps.meta.outputs.tag }}/" .env; else echo "TAG=${{ steps.meta.outputs.tag }}" >> .env; fi
             docker compose pull
             docker compose up -d --remove-orphans
             docker image prune -f

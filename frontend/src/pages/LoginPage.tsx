@@ -1,12 +1,13 @@
 import { FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Building2, ShieldCheck, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { extractApiErrorMessage } from '../lib/api';
+import { UserRole } from '../types/domain';
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { login, loginAsDemo } = useAuth();
+  const { login } = useAuth();
   const { showToast } = useToast();
 
   const [email, setEmail] = useState('');
@@ -21,29 +22,18 @@ export default function LoginPage() {
     try {
       const user = await login(email, password);
       showToast(`Chào mừng trở lại, ${user.fullName}!`);
-      if (user.role === 'OWNER') navigate('/chu-san');
-      else if (user.role === 'ADMIN') navigate('/admin/chu-san');
+      if (user.role === UserRole.OWNER) navigate('/chu-san');
+      else if (user.role === UserRole.ADMIN) navigate('/admin/chu-san');
       else navigate('/keo');
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
-        'Email hoặc mật khẩu chưa chính xác.';
-      setError(msg);
+      setError(extractApiErrorMessage(err, 'Email hoặc mật khẩu chưa chính xác.'));
     } finally {
       setSubmitting(false);
     }
   }
 
-  function quickDemo(role: 'PLAYER' | 'OWNER' | 'ADMIN') {
-    const u = loginAsDemo(role);
-    showToast(`Đang trải nghiệm vai trò ${role === 'PLAYER' ? 'Người chơi' : role === 'OWNER' ? 'Chủ sân' : 'Admin'} (${u.fullName})`, 'info');
-    if (role === 'OWNER') navigate('/chu-san');
-    else if (role === 'ADMIN') navigate('/admin/chu-san');
-    else navigate('/keo');
-  }
-
   return (
-    <div className="max-w-md mx-auto py-4 space-y-5">
+    <div className="max-w-md mx-auto py-4">
       <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
         <div className="space-y-1">
           <h1 className="text-xl font-extrabold text-slate-900">Đăng nhập VeloPitch</h1>
@@ -98,44 +88,6 @@ export default function LoginPage() {
             Đăng ký ngay
           </Link>
         </p>
-      </section>
-
-      {/* Quick Demo Role Switcher for FE review */}
-      <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-            Đăng nhập nhanh (Chế độ xem thử UI)
-          </p>
-          <p className="text-xs text-slate-600 mt-0.5">
-            Chọn vai trò để trải nghiệm đầy đủ các màn hình Người chơi, Chủ sân hoặc Admin.
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={() => quickDemo('PLAYER')}
-            className="flex flex-col items-center gap-1.5 p-3 rounded-lg border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/60 transition-colors"
-          >
-            <User className="w-5 h-5 text-emerald-600" />
-            <span className="text-xs font-bold text-slate-900">Người chơi</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => quickDemo('OWNER')}
-            className="flex flex-col items-center gap-1.5 p-3 rounded-lg border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/60 transition-colors"
-          >
-            <Building2 className="w-5 h-5 text-emerald-600" />
-            <span className="text-xs font-bold text-slate-900">Chủ sân</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => quickDemo('ADMIN')}
-            className="flex flex-col items-center gap-1.5 p-3 rounded-lg border border-slate-200 hover:border-slate-900 hover:bg-slate-100 transition-colors"
-          >
-            <ShieldCheck className="w-5 h-5 text-slate-800" />
-            <span className="text-xs font-bold text-slate-900">Admin</span>
-          </button>
-        </div>
       </section>
     </div>
   );

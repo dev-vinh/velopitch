@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -10,11 +10,37 @@ import {
 } from 'lucide-react';
 import {
   fetchSheetConnectionApi,
+  fetchSheetOAuthUrlApi,
   triggerSheetSyncApi,
   updateSheetConnectionApi,
 } from '../../lib/services';
+import { extractApiErrorMessage } from '../../lib/api';
 import { formatDateTimeVn } from '../../lib/format';
 import { useToast } from '../../contexts/ToastContext';
+import { SheetConnectionStatus } from '../../types/domain';
+
+function renderConnectionStatusBadge(status: SheetConnectionStatus): ReactNode {
+  if (status === SheetConnectionStatus.ACTIVE) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+        <CheckCircle2 className="w-3.5 h-3.5" /> Đã kết nối
+      </span>
+    );
+  }
+  if (status === SheetConnectionStatus.ERROR || status === SheetConnectionStatus.REVOKED) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
+        <AlertCircle className="w-3.5 h-3.5" />
+        {status === SheetConnectionStatus.REVOKED ? 'Hết hạn OAuth' : 'Lỗi đồng bộ'}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-bold">
+      Chưa kết nối
+    </span>
+  );
+}
 
 const CSV_TEMPLATE_10_COLS = [
   'Ngay,GioBatDau,GioKetThuc,TenSanCon,LoaiSan,GiaSan,TrangThai,MaKeoVeloPitch,TenDoiA,GhiChu',
@@ -45,14 +71,15 @@ export default function OwnerSheetSyncPage() {
   const saveMutation = useMutation({
     mutationFn: () =>
       updateSheetConnectionApi({
+        fieldId: conn?.fieldId || undefined,
         spreadsheetUrl,
-        tabName,
-        status: 'ACTIVE',
+        tabName: tabName.trim() || 'LichSan',
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['owner-sheet'] });
       showToast('Đã lưu cấu hình liên kết Google Sheet!');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể lưu cấu hình Google Sheet.'), 'error'),
   });
 
   const syncMutation = useMutation({
@@ -62,6 +89,15 @@ export default function OwnerSheetSyncPage() {
       queryClient.invalidateQueries({ queryKey: ['slots'] });
       showToast('Đã hoàn tất kéo dữ liệu lịch sân từ Google Sheet.');
     },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể đồng bộ Google Sheet.'), 'error'),
+  });
+
+  const oauthMutation = useMutation({
+    mutationFn: () => fetchSheetOAuthUrlApi(conn?.fieldId || undefined),
+    onSuccess: (url) => {
+      window.location.href = url;
+    },
+    onError: (err: unknown) => showToast(extractApiErrorMessage(err, 'Không thể khởi tạo kết nối Google OAuth.'), 'error'),
   });
 
   function handleDownloadTemplate() {
@@ -131,25 +167,30 @@ export default function OwnerSheetSyncPage() {
           <div>
             <div className="flex items-center gap-2">
               <p className="font-bold text-base text-slate-900">Tài khoản Google OAuth</p>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Đã kết nối
-              </span>
+              {renderConnectionStatusBadge(conn.status)}
             </div>
             <p className="text-xs text-slate-600 mt-0.5">
-              Email: <strong>{conn.googleEmail}</strong> · Lần đồng bộ cuối:{' '}
+              Email: <strong>{conn.googleEmail || 'Chưa liên kết'}</strong> · Lần đồng bộ cuối:{' '}
               <span className="tabular-nums font-medium">
                 {conn.lastPullAt ? formatDateTimeVn(conn.lastPullAt) : 'Chưa chạy'}
               </span>
             </p>
+            {conn.lastError && (
+              <p className="text-xs text-red-600 mt-1">Lỗi gần nhất: {conn.lastError}</p>
+            )}
           </div>
         </div>
 
         <button
           type="button"
-          onClick={() => showToast('Kết nối Google OAuth đang hoạt động hợp lệ.', 'info')}
+          disabled={oauthMutation.isPending}
+          onClick={() => oauthMutation.mutate()}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700"
         >
-          <Link2 className="w-4 h-4" /> Kết nối lại Google OAuth
+          <Link2 className="w-4 h-4" />{' '}
+          {conn.status === SheetConnectionStatus.ACTIVE
+            ? 'Kết nối lại Google OAuth'
+            : 'Kết nối Google OAuth'}
         </button>
       </section>
 
@@ -175,19 +216,22 @@ export default function OwnerSheetSyncPage() {
 
             <div className="md:col-span-4">
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Chọn Tab (Trang tính)
+                Tên Tab (Trang tính)
               </label>
-              <select
+              <input
+                type="text"
+                required
+                list="sheet-tabs-list"
                 value={tabName}
                 onChange={(e) => setTabName(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold focus:border-emerald-600 focus:outline-none"
-              >
+                placeholder="LichSan"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+              />
+              <datalist id="sheet-tabs-list">
                 {conn.availableTabs.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
+                  <option key={t} value={t} />
                 ))}
-              </select>
+              </datalist>
             </div>
           </div>
 

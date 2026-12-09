@@ -2,7 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Calendar, Clock, Eye } from 'lucide-react';
 import { fetchBlogBySlugApi } from '../lib/services';
-import { formatDateVn } from '../lib/format';
+import { formatBlogKind, formatDateVn } from '../lib/format';
 
 export default function BlogDetailPage() {
   const { slug = '' } = useParams();
@@ -47,11 +47,7 @@ export default function BlogDetailPage() {
         <div className="p-5 sm:p-8 space-y-5">
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 font-semibold">
-              {post.kind === 'FIELD'
-                ? 'Giới thiệu sân'
-                : post.kind === 'HOT_MATCHES'
-                  ? 'Kèo hot cuối tuần'
-                  : 'Kinh nghiệm'}
+              {formatBlogKind(post.kind)}
             </span>
             <span className="inline-flex items-center gap-1 tabular-nums">
               <Calendar className="w-3.5 h-3.5" /> {formatDateVn(post.publishedAt)}

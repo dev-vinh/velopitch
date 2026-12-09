@@ -3,13 +3,17 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Building2, Info, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { extractApiErrorMessage } from '../lib/api';
+import { UserRole } from '../types/domain';
+
+type RegisterRole = UserRole.PLAYER | UserRole.OWNER;
 
 export default function RegisterPage() {
   const navigate = useNavigate();
   const { register } = useAuth();
   const { showToast } = useToast();
 
-  const [role, setRole] = useState<'PLAYER' | 'OWNER'>('PLAYER');
+  const [role, setRole] = useState<RegisterRole>(UserRole.PLAYER);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -26,7 +30,7 @@ export default function RegisterPage() {
       setError('Mật khẩu cần tối thiểu 8 ký tự.');
       return;
     }
-    if (role === 'OWNER' && (!businessName.trim() || !address.trim())) {
+    if (role === UserRole.OWNER && (!businessName.trim() || !address.trim())) {
       setError('Chủ sân cần điền đầy đủ Tên cơ sở và Địa chỉ.');
       return;
     }
@@ -39,10 +43,10 @@ export default function RegisterPage() {
         fullName,
         phone,
         role,
-        businessName: role === 'OWNER' ? businessName : undefined,
-        address: role === 'OWNER' ? address : undefined,
+        businessName: role === UserRole.OWNER ? businessName : undefined,
+        address: role === UserRole.OWNER ? address : undefined,
       });
-      if (user.role === 'OWNER') {
+      if (user.role === UserRole.OWNER) {
         showToast('Đăng ký Chủ sân thành công! Hồ sơ đang chờ Admin phê duyệt.', 'info');
         navigate('/chu-san');
       } else {
@@ -50,13 +54,17 @@ export default function RegisterPage() {
         navigate('/keo');
       }
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
-        'Đăng ký thất bại, vui lòng kiểm tra lại thông tin.';
-      setError(msg);
+      setError(extractApiErrorMessage(err, 'Đăng ký thất bại, vui lòng kiểm tra lại thông tin.'));
     } finally {
       setSubmitting(false);
     }
+  }
+
+  let submitLabel = 'Đăng ký Người chơi';
+  if (submitting) {
+    submitLabel = 'Đang tạo tài khoản...';
+  } else if (role === UserRole.OWNER) {
+    submitLabel = 'Gửi đăng ký Chủ sân';
   }
 
   return (
@@ -73,9 +81,9 @@ export default function RegisterPage() {
         <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
           <button
             type="button"
-            onClick={() => setRole('PLAYER')}
+            onClick={() => setRole(UserRole.PLAYER)}
             className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-bold transition-all ${
-              role === 'PLAYER'
+              role === UserRole.PLAYER
                 ? 'bg-white text-emerald-700 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
@@ -85,9 +93,9 @@ export default function RegisterPage() {
           </button>
           <button
             type="button"
-            onClick={() => setRole('OWNER')}
+            onClick={() => setRole(UserRole.OWNER)}
             className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-bold transition-all ${
-              role === 'OWNER'
+              role === UserRole.OWNER
                 ? 'bg-white text-emerald-700 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
@@ -157,7 +165,7 @@ export default function RegisterPage() {
           </div>
 
           {/* Extra fields when OWNER role selected */}
-          {role === 'OWNER' && (
+          {role === UserRole.OWNER && (
             <div className="space-y-3 pt-2 border-t border-slate-200">
               <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 flex items-start gap-2.5 text-xs text-emerald-900">
                 <Info className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
@@ -207,11 +215,7 @@ export default function RegisterPage() {
             disabled={submitting}
             className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white py-2.5 text-sm font-bold transition-colors"
           >
-            {submitting
-              ? 'Đang tạo tài khoản...'
-              : role === 'OWNER'
-                ? 'Gửi đăng ký Chủ sân'
-                : 'Đăng ký Người chơi'}
+            {submitLabel}
           </button>
         </form>
 

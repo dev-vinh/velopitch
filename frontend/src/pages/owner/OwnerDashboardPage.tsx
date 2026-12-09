@@ -26,39 +26,66 @@ import {
 } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { MatchStatusBadge } from '../../components/common/StatusBadge';
+import {
+  ApprovalStatus,
+  MatchStatus,
+  SettlementStatus,
+  SheetConnectionStatus,
+  UserRole,
+  UserStatus,
+} from '../../types/domain';
+
+function getSheetStatusLabel(status?: SheetConnectionStatus): string {
+  if (status === SheetConnectionStatus.ACTIVE) return 'Đang đồng bộ';
+  if (status === SheetConnectionStatus.ERROR || status === SheetConnectionStatus.REVOKED) {
+    return 'Lỗi đồng bộ';
+  }
+  return 'Chưa kết nối';
+}
 
 export default function OwnerDashboardPage() {
   const { user } = useAuth();
+  const isApprovedOwner =
+    user?.role === UserRole.OWNER &&
+    user?.ownerApprovalStatus !== ApprovalStatus.PENDING &&
+    user?.status !== UserStatus.PENDING;
 
   const { data: points } = useQuery({
     queryKey: ['owner-points'],
     queryFn: fetchOwnerPointsApi,
+    enabled: isApprovedOwner,
   });
   const { data: matches = [] } = useQuery({
     queryKey: ['owner-matches'],
     queryFn: fetchOwnerMatchesApi,
+    enabled: isApprovedOwner,
   });
   const { data: settlements = [] } = useQuery({
     queryKey: ['owner-settlements'],
     queryFn: fetchOwnerSettlementsApi,
+    enabled: isApprovedOwner,
   });
   const { data: sheet } = useQuery({
     queryKey: ['owner-sheet'],
     queryFn: fetchSheetConnectionApi,
+    enabled: isApprovedOwner,
   });
 
-  const isPendingApproval = user?.ownerApprovalStatus === 'PENDING' || user?.status === 'PENDING';
+  const isPendingApproval =
+    user?.ownerApprovalStatus === ApprovalStatus.PENDING || user?.status === UserStatus.PENDING;
   const availablePoints = points?.availablePoints ?? 0;
   const lowPoints = availablePoints < 30;
 
   const upcomingMatches = matches.filter(
-    (m) => (m.status === 'CONFIRMED' || m.status === 'MATCHED') && new Date(m.endAt).getTime() > Date.now(),
+    (m) =>
+      (m.status === MatchStatus.CONFIRMED || m.status === MatchStatus.MATCHED) &&
+      new Date(m.endAt).getTime() > Date.now(),
   );
   const needsNoShowConfirm = matches.filter(
-    (m) => m.status === 'CONFIRMED' && getNoShowWindowState(m.endAt).active,
+    (m) => m.status === MatchStatus.CONFIRMED && getNoShowWindowState(m.endAt).active,
   );
   const pendingSettlementAmount = settlements
-    .filter((s) => s.status === 'DRAFT')
+    .filter((s) => s.status === SettlementStatus.DRAFT)
     .reduce((sum, s) => sum + s.totalAmount, 0);
 
   return (
@@ -69,7 +96,7 @@ export default function OwnerDashboardPage() {
             Tổng quan chủ sân
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            {user?.businessName ?? 'Cụm sân Phú Nhuận Arena'} · Theo dõi điểm, lịch sân và tiền cọc đối soát.
+            {user?.businessName || user?.fullName || 'Cụm sân của bạn'} · Theo dõi điểm, lịch sân và tiền cọc đối soát.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -202,8 +229,12 @@ export default function OwnerDashboardPage() {
             <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
           </div>
           <p className="text-lg font-extrabold text-slate-900 flex items-center gap-1.5">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-            <span>{sheet?.status === 'ACTIVE' ? 'Đang đồng bộ' : 'Chưa kết nối'}</span>
+            {sheet?.status === SheetConnectionStatus.ACTIVE ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+            ) : (
+              <Clock className="w-5 h-5 text-slate-400" />
+            )}
+            <span>{getSheetStatusLabel(sheet?.status)}</span>
           </p>
           <p className="text-xs text-slate-500 tabular-nums">
             {sheet?.lastPullAt ? `Lần cuối: ${formatDateTimeVn(sheet.lastPullAt)}` : 'Chưa chạy đồng bộ'}
@@ -235,26 +266,34 @@ export default function OwnerDashboardPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {matches.slice(0, 5).map((m) => (
-                <tr key={m.id} className="hover:bg-slate-50/70">
-                  <td className="px-4 py-3 font-mono text-xs font-bold text-slate-800">{m.code}</td>
-                  <td className="px-4 py-3">
-                    <p className="font-semibold text-slate-900">{m.pitchName}</p>
-                    <p className="text-xs text-slate-500 tabular-nums">
-                      {formatDateVn(m.startAt)} · {formatTimeRangeVn(m.startAt, m.endAt)}
-                    </p>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-slate-700">
-                    {m.teamA?.name ?? 'Chờ đội A'} <strong>vs</strong> {m.teamB?.name ?? 'Đang tìm đối'}
-                  </td>
-                  <td className="px-4 py-3 font-bold text-slate-900 tabular-nums">
-                    {formatVnd(m.totalPrice)}
-                  </td>
-                  <td className="px-4 py-3">
-                    <MatchStatusBadge status={m.status} />
+              {matches.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">
+                    Chưa có kèo hoặc booking nào tại cụm sân của bạn.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                matches.slice(0, 5).map((m) => (
+                  <tr key={m.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-mono text-xs font-bold text-slate-800">{m.code}</td>
+                    <td className="px-4 py-3">
+                      <p className="font-semibold text-slate-900">{m.pitchName}</p>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        {formatDateVn(m.startAt)} · {formatTimeRangeVn(m.startAt, m.endAt)}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-700">
+                      {m.teamA?.name ?? 'Chờ đội A'} <strong>vs</strong> {m.teamB?.name ?? 'Đang tìm đối'}
+                    </td>
+                    <td className="px-4 py-3 font-bold text-slate-900 tabular-nums">
+                      {formatVnd(m.totalPrice)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <MatchStatusBadge status={m.status} />
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

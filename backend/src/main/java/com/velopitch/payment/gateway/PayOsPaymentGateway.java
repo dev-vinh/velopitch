@@ -2,6 +2,8 @@ package com.velopitch.payment.gateway;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.velopitch.common.config.AppProperties;
+import com.velopitch.common.error.BusinessException;
+import com.velopitch.common.error.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
@@ -66,8 +68,14 @@ public class PayOsPaymentGateway implements PaymentGateway {
                             .checkoutUrl(data.path("checkoutUrl").asText())
                             .build();
                 }
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR,
+                        "PayOS không trả về mã VietQR hợp lệ. Vui lòng thử lại sau.");
+            } catch (BusinessException ex) {
+                throw ex;
             } catch (Exception ex) {
-                log.warn("PayOS API call failed, falling back to local VietQR payload: {}", ex.getMessage());
+                log.error("PayOS API call failed for orderCode={}: {}", orderCodeStr, ex.getMessage());
+                throw new BusinessException(ErrorCode.INTERNAL_ERROR,
+                        "Không thể kết nối cổng thanh toán PayOS lúc này. Vui lòng thử lại sau.");
             }
         }
 
