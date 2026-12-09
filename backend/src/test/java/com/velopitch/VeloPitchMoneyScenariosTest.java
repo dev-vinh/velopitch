@@ -4,6 +4,7 @@ import com.velopitch.admin.web.AdminFinanceController;
 import com.velopitch.admin.web.AdminOwnerController;
 import com.velopitch.admin.web.AdminSettingsController;
 import com.velopitch.admin.web.AdminUserController;
+import com.velopitch.blog.service.BlogService;
 import com.velopitch.common.error.BusinessException;
 import com.velopitch.common.error.ErrorCode;
 import com.velopitch.common.repo.AuditLogRepository;
@@ -27,6 +28,7 @@ import com.velopitch.match.domain.OwnerReportSide;
 import com.velopitch.match.repo.MatchRepository;
 import com.velopitch.match.service.MatchService;
 import com.velopitch.match.web.MatchDtos;
+import com.velopitch.mcp.service.McpKeyService;
 import com.velopitch.payment.domain.PaymentRequest;
 import com.velopitch.payment.domain.PaymentRequestStatus;
 import com.velopitch.payment.gateway.PaymentGateway;
@@ -35,6 +37,7 @@ import com.velopitch.payment.service.PaymentService;
 import com.velopitch.points.domain.PointAccount;
 import com.velopitch.points.repo.PointAccountRepository;
 import com.velopitch.points.service.PointsService;
+import com.velopitch.settlement.service.SettlementService;
 import com.velopitch.sheetsync.domain.SheetSyncLog;
 import com.velopitch.sheetsync.repo.SheetConnectionRepository;
 import com.velopitch.sheetsync.service.SheetSyncService;
@@ -138,6 +141,9 @@ class VeloPitchMoneyScenariosTest {
     @Autowired AdminSettingsController adminSettingsController;
     @Autowired AdminFinanceController adminFinanceController;
     @Autowired AdminUserController adminUserController;
+    @Autowired SettlementService settlementService;
+    @Autowired McpKeyService mcpKeyService;
+    @Autowired BlogService blogService;
     @Autowired AuditLogRepository auditLogRepository;
     @Autowired JdbcTemplate jdbcTemplate;
 
@@ -597,6 +603,44 @@ class VeloPitchMoneyScenariosTest {
 
         // T-55: Audit log captured admin actions and global double-entry ledger has 0 imbalance!
         assertThat(auditLogRepository.findTop100ByOrderByAtDesc()).isNotEmpty();
+        assertLedgerGloballyBalanced();
+    }
+
+    @Test
+    void realApis_settlementsMcpKeysBlogAndDisconnectedSheetSync() {
+        Fixture f = createApprovedOwnerAndPitchFixture();
+        UUID adminId = UUID.fromString(adminAuth().getName());
+
+        // New owner gets clean DISCONNECTED sheet connection instead of 404
+        SheetSyncDtos.SheetConnectionDto sheet = sheetSyncService.getConnection(f.ownerId);
+        assertThat(sheet.status()).isEqualTo("DISCONNECTED");
+
+        // Flyway V3 seeded points.default_package_price
+        assertThat(adminSettingsController.getAllSettings()).containsEntry("points.default_package_price", "200000");
+
+        // MCP API Keys: create returns plainKeyOnce once; list masks it; revoke marks revokedAt
+        McpKeyService.McpApiKeyDto createdKey = mcpKeyService.createKey(f.ownerId, "Claude Desktop", "127.0.0.1");
+        assertThat(createdKey.plainKeyOnce()).startsWith("vp_mcp_live_");
+        List<McpKeyService.McpApiKeyDto> keys = mcpKeyService.listKeys(f.ownerId);
+        assertThat(keys).hasSize(1);
+        assertThat(keys.getFirst().plainKeyOnce()).isNull();
+        assertThat(keys.getFirst().maskedKey()).startsWith("vp_mcp_live_");
+        mcpKeyService.revokeKey(f.ownerId, createdKey.id(), "127.0.0.1");
+        assertThat(mcpKeyService.listKeys(f.ownerId).getFirst().revokedAt()).isNotNull();
+
+        // Blog CRUD: admin publishes -> visible publicly -> admin unpublishes -> hidden publicly
+        String slug = "review-san-" + UUID.randomUUID().toString().substring(0, 8);
+        BlogService.BlogPostDto post = blogService.createPost(
+                adminId, "Review Sân 7 Phú Nhuận", slug, "FIELD",
+                "Mặt cỏ đẹp, đèn sáng.", "Đoạn 1.\nĐoạn 2.", f.fieldId, "127.0.0.1"
+        );
+        assertThat(blogService.getBySlug(slug).title()).isEqualTo("Review Sân 7 Phú Nhuận");
+        assertThat(blogService.listPublic()).anyMatch(p -> p.slug().equals(slug));
+        blogService.updateStatus(adminId, post.id(), "UNPUBLISHED", "127.0.0.1");
+        assertThat(blogService.listPublic()).noneMatch(p -> p.slug().equals(slug));
+
+        // Settlements API returns real DB/ledger settlements cleanly (empty initially for new owner)
+        assertThat(settlementService.listForOwner(f.ownerId)).isEmpty();
         assertLedgerGloballyBalanced();
     }
 
