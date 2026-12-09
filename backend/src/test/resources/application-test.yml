@@ -1,0 +1,17 @@
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+      - org.redisson.spring.starter.RedissonAutoConfigurationV2
+  task:
+    scheduling:
+      enabled: false
+
+app:
+  payment:
+    payos-checksum-key: test_payos_checksum_key_32_characters_long
+  security:
+    token-enc-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    login-max-attempts: 5
+    login-lock-minutes: 15

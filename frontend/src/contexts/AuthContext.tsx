@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { DEMO_USERS } from '../lib/mockStore';
-import { fetchMeApi, loginApi, registerApi } from '../lib/services';
+import { fetchMeApi, loginApi, logoutApi, registerApi } from '../lib/services';
 import type { UserRole, UserSummary } from '../types/domain';
 
 interface AuthContextValue {
@@ -103,6 +103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    void logoutApi();
     localStorage.removeItem('accessToken');
     localStorage.removeItem('demoUser');
     setIsDemoMode(false);

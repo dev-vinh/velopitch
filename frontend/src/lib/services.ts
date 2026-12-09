@@ -118,13 +118,78 @@ export async function fetchMeApi(): Promise<UserSummary> {
   }
 }
 
+export async function logoutApi(): Promise<void> {
+  try {
+    await api.post('/auth/logout');
+  } catch {
+    // Ignore errors when backend is offline or demo session
+  }
+}
+
+export async function updateProfileApi(payload: { fullName: string; phone?: string }): Promise<UserSummary> {
+  try {
+    const res = await api.patch<UserSummary>('/me', payload);
+    return res.data;
+  } catch (err) {
+    if (!shouldFallbackToMock(err)) throw err;
+    const stored = localStorage.getItem('demoUser');
+    const base = stored ? (JSON.parse(stored) as UserSummary) : DEMO_USERS.PLAYER;
+    return { ...base, fullName: payload.fullName.trim(), phone: payload.phone?.trim() };
+  }
+}
+
+export interface DepositQrInfo {
+  paymentRequestId: string;
+  matchCode: string;
+  teamSide: string;
+  amount: number;
+  transferNote: string;
+  gatewayOrderCode: string;
+  qrPayload: string;
+  checkoutUrl: string;
+  expiresAt: string;
+  serverTime: string;
+}
+
+export async function fetchDepositQrApi(code: string): Promise<DepositQrInfo | null> {
+  try {
+    const res = await api.post<DepositQrInfo>(`/matches/${code}/deposits/qr`);
+    return res.data;
+  } catch (err) {
+    if (!shouldFallbackToMock(err)) throw err;
+    return null;
+  }
+}
+
+export async function deactivateTeamApi(teamId: string): Promise<void> {
+  try {
+    await api.delete(`/teams/${teamId}`);
+  } catch (err) {
+    if (!shouldFallbackToMock(err)) throw err;
+    const state = getMockState();
+    const hasActive = state.matches.some(
+      (m) =>
+        ['OPEN', 'MATCHED', 'CONFIRMED'].includes(m.status) &&
+        (m.teamA?.id === teamId || m.teamB?.id === teamId),
+    );
+    if (hasActive) {
+      throw new Error('Không thể tắt đội bóng đang có kèo mở, chờ cọc hoặc đã chốt.');
+    }
+    state.teams = state.teams.filter((t) => t.id !== teamId);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 2. Fields & Slots
 // ---------------------------------------------------------------------------
 export async function fetchFieldsApi(params?: { district?: string; pitchType?: PitchType | ''; search?: string }): Promise<Field[]> {
   try {
     const res = await api.get<{ content: Partial<Field>[] }>('/fields', {
-      params: params?.district ? { district: params.district } : undefined,
+      params: {
+        district: params?.district || undefined,
+        pitchType: params?.pitchType || undefined,
+        search: params?.search || undefined,
+      },
     });
     const list = res.data.content;
     if (list && list.length > 0) {
@@ -331,7 +396,7 @@ export async function createMatchApi(payload: {
 
 export async function joinMatchApi(code: string, teamId: string, userId?: string): Promise<Match> {
   try {
-    const res = await api.post<Match>(`/matches/${code}/join`, { teamId });
+    const res = await api.post<Match>(`/matches/${code}/accept`, { teamId });
     return res.data;
   } catch (err) {
     if (!shouldFallbackToMock(err)) throw err;

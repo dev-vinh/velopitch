@@ -15,6 +15,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 
 @Component
 @RequiredArgsConstructor
@@ -26,9 +27,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
-        String header = request.getHeader(HttpHeaders.AUTHORIZATION);
-        if (header != null && header.startsWith("Bearer ")) {
-            String token = header.substring(7);
+        extractBearerToken(request).ifPresent(token -> {
             try {
                 Claims claims = jwtService.parseToken(token);
                 String userId = claims.getSubject();
@@ -42,7 +41,20 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             } catch (Exception ignored) {
                 SecurityContextHolder.clearContext();
             }
-        }
+        });
         filterChain.doFilter(request, response);
+    }
+
+    private Optional<String> extractBearerToken(HttpServletRequest request) {
+        Optional<String> headerToken = Optional.ofNullable(request.getHeader(HttpHeaders.AUTHORIZATION))
+                .filter(h -> h.startsWith("Bearer "))
+                .map(h -> h.substring(7));
+        if (headerToken.isPresent()) {
+            return headerToken;
+        }
+        return Optional.of(request)
+                .filter(req -> req.getRequestURI().endsWith("/stream"))
+                .map(req -> req.getParameter("token"))
+                .filter(t -> !t.isBlank());
     }
 }

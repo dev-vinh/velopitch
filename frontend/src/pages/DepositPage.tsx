@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,7 +10,12 @@ import {
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
-import { fetchMatchByCodeApi, fetchWalletApi, payDepositApi } from '../lib/services';
+import {
+  fetchDepositQrApi,
+  fetchMatchByCodeApi,
+  fetchWalletApi,
+  payDepositApi,
+} from '../lib/services';
 import {
   canPayWithWallet,
   formatDateVn,
@@ -78,12 +84,46 @@ export default function DepositPage() {
   const { user, isDemoMode } = useAuth();
   const { showToast } = useToast();
 
-  // Poll every 5 seconds for realtime opponent deposit status
+  // Poll every 5 seconds as fallback alongside live SSE stream
   const { data: match, isLoading } = useQuery({
     queryKey: ['match', code],
     queryFn: () => fetchMatchByCodeApi(code),
     refetchInterval: 5000,
   });
+
+  // Fetch dynamic PayOS VietQR payload from backend when authenticated (non-demo)
+  const { data: qrInfo } = useQuery({
+    queryKey: ['deposit-qr', code],
+    queryFn: () => fetchDepositQrApi(code),
+    enabled: Boolean(match && match.status === 'MATCHED' && user && !isDemoMode),
+    retry: false,
+  });
+
+  // Realtime SSE stream for instant opponent deposit / match confirmation updates
+  useEffect(() => {
+    if (!code || isDemoMode) return;
+    const token = localStorage.getItem('accessToken');
+    if (!token || token.startsWith('demo-')) return;
+
+    const es = new EventSource(`/api/v1/matches/${encodeURIComponent(code)}/stream?token=${encodeURIComponent(token)}`);
+    const refresh = () => {
+      queryClient.invalidateQueries({ queryKey: ['match', code] });
+      queryClient.invalidateQueries({ queryKey: ['wallet'] });
+    };
+    es.addEventListener('deposit_paid', () => {
+      refresh();
+      showToast('Cập nhật realtime: Đối thủ vừa thanh toán tiền cọc!', 'info');
+    });
+    es.addEventListener('match_confirmed', () => {
+      refresh();
+      showToast('Chốt kèo thành công! Hai đội đã cọc đủ 15%.');
+    });
+    es.addEventListener('match_expired', () => {
+      refresh();
+      showToast('Kèo đã hết hạn 15 phút. Tiền cọc (nếu có) đã tự động hoàn về ví.', 'warning');
+    });
+    return () => es.close();
+  }, [code, isDemoMode, queryClient, showToast]);
 
   const { data: wallet } = useQuery({
     queryKey: ['wallet'],
@@ -128,7 +168,7 @@ export default function DepositPage() {
 
   const myPaid = myDeposit?.status === 'PAID' || match.status === 'CONFIRMED';
   const opponentPaid = opponentDeposit?.status === 'PAID' || match.status === 'CONFIRMED';
-  const transferNote = myDeposit?.transferNote ?? `KEO ${match.code} ${isTeamA ? 'A' : 'B'}`;
+  const transferNote = qrInfo?.transferNote ?? myDeposit?.transferNote ?? `KEO ${match.code} ${isTeamA ? 'A' : 'B'}`;
 
   const walletBalance = wallet?.balance ?? 0;
   // Business rule Section 7: Hide "Trả bằng ví" button when walletBalance < depositAmount

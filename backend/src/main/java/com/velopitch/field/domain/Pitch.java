@@ -2,13 +2,19 @@ package com.velopitch.field.domain;
 
 import com.velopitch.common.entity.BaseEntity;
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.util.UUID;
 
 @Getter
 @Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 @Entity
 @Table(name = "pitches")
 public class Pitch extends BaseEntity {
@@ -26,6 +32,7 @@ public class Pitch extends BaseEntity {
     @Column(name = "pitch_type", nullable = false, length = 20)
     private PitchType pitchType;
 
+    @Builder.Default
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 }

@@ -1,8 +1,10 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useMutation } from '@tanstack/react-query';
 import { AlertTriangle, Ban, LogOut, ShieldCheck, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { updateProfileApi } from '../lib/services';
 import { PlayerSubNav } from '../components/common/PlayerSubNav';
 
 export default function AccountPage() {
@@ -12,6 +14,15 @@ export default function AccountPage() {
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [phone, setPhone] = useState(user?.phone ?? '');
+
+  const saveProfileMutation = useMutation({
+    mutationFn: () => updateProfileApi({ fullName: fullName.trim(), phone: phone.trim() }),
+    onSuccess: (updated) => {
+      updateLocalUser({ fullName: updated.fullName, phone: updated.phone });
+      showToast('Đã cập nhật thông tin tài khoản!');
+    },
+    onError: () => showToast('Không thể cập nhật thông tin tài khoản.', 'error'),
+  });
 
   if (!user) {
     return (
@@ -30,8 +41,7 @@ export default function AccountPage() {
 
   function handleSave(e: FormEvent) {
     e.preventDefault();
-    updateLocalUser({ fullName: fullName.trim(), phone: phone.trim() });
-    showToast('Đã cập nhật thông tin tài khoản!');
+    saveProfileMutation.mutate();
   }
 
   return (

@@ -2,7 +2,10 @@ package com.velopitch.identity.domain;
 
 import com.velopitch.common.entity.BaseEntity;
 import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.Instant;
@@ -10,6 +13,9 @@ import java.util.UUID;
 
 @Getter
 @Setter
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
 @Entity
 @Table(name = "users")
 public class User extends BaseEntity {
@@ -40,6 +46,7 @@ public class User extends BaseEntity {
     @Column(name = "locked_reason")
     private String lockedReason;
 
+    @Builder.Default
     @Column(name = "consecutive_cancels", nullable = false)
     private int consecutiveCancels = 0;
 
